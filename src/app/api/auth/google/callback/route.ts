@@ -3,6 +3,7 @@ import { sessionCookie } from "@/lib/auth";
 import { one, q } from "@/lib/db";
 import { finishSignIn, googleConfigured, publicUrl } from "@/lib/google-auth";
 import { audit } from "@/lib/records";
+import { isPrimaryAdminEmail } from "@/lib/primary-admin";
 
 export const dynamic = "force-dynamic";
 const GOOGLE_COOKIE = "mn_google";
@@ -36,6 +37,10 @@ export async function GET(req: Request) {
     return back("google_failed");
   }
   if (!profile.email_verified) return back("google_unverified", profile.email);
+  if (isPrimaryAdminEmail(profile.email)) {
+    await audit(null, "login_failed", "user", null, { method: "google", reason: "admin uses email code" });
+    return back("admin_use_code");
+  }
   const user = await one<{ id: number; role: string; status: string }>("SELECT id, role, status FROM users WHERE lower(email) = $1", [profile.email]);
   if (!user) {
     await audit(null, "login_failed", "user", null, { method: "google", email: profile.email, reason: "not on the staff list" });

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
- * Emergency PIN reset for a staff or admin account, done from the terminal when "Forgot PIN" cannot email a code
- * (for example when MAIL_WEBHOOK_URL on the server is wrong) or when both admins are locked out.
+ * Emergency PIN reset for a staff account, done from the terminal when "Forgot PIN" cannot email a code
+ * (for example when MAIL_WEBHOOK_URL on the server is wrong). The admin address realtormanavnarula@gmail.com
+ * signs in with an email code and is refused here (keep that address in sync with src/lib/primary-admin.ts).
  *
  *   DATABASE_URL=postgres://... node scripts/reset-staff-pin.mjs manav@example.com
  *   node scripts/reset-staff-pin.mjs manav@example.com            # local embedded database (stop `npm run dev` first)
@@ -12,7 +13,12 @@
 import { randomBytes, randomInt, scryptSync } from "node:crypto";
 import path from "node:path";
 
+const OTP_ADMIN = "realtormanavnarula@gmail.com";
 const email = String(process.argv[2] ?? "").trim().toLowerCase();
+if (email === OTP_ADMIN) {
+  console.error(`${OTP_ADMIN} signs in with an email code from the sign-in page, not a PIN. This script does not change that account.`);
+  process.exit(3);
+}
 if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
   console.error("Usage: node scripts/reset-staff-pin.mjs <email>");
   process.exit(1);

@@ -20,7 +20,7 @@ const hmac = (v: string) => createHmac("sha256", secret()).update(v).digest("hex
 const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
 function hasSession(req: NextRequest): boolean {
-  // "<id>.<expiry>.<sig>" (PIN) or "<id>.<expiry>.g.<sig>" (Google); see startSession in lib/auth.ts.
+  // "<id>.<expiry>.<sig>" (PIN), "<id>.<expiry>.g.<sig>" (Google) or "<id>.<expiry>.o.<sig>" (admin email code).
   const parts = (req.cookies.get(SESSION_COOKIE)?.value ?? "").split(".");
   if (parts.length < 3 || parts.length > 4) return false;
   const [id, exp] = parts;

@@ -5,7 +5,7 @@ import { Field, FormError, Input, Section, Select, SubmitButton } from "@/compon
 import type { EmployeeRow } from "@/lib/queries/employees";
 import type { EmployeeFormState } from "./actions";
 
-export default function EmployeeForm({ employee: u, isSelf, action, google }: { employee?: EmployeeRow | null; isSelf?: boolean; action: (p: EmployeeFormState, fd: FormData) => Promise<EmployeeFormState>; /** "Sign in with Google" is on: no PIN to hand over. */ google?: boolean }) {
+export default function EmployeeForm({ employee: u, isSelf, action, google, lockIdentity }: { employee?: EmployeeRow | null; isSelf?: boolean; action: (p: EmployeeFormState, fd: FormData) => Promise<EmployeeFormState>; /** "Sign in with Google" is on: no PIN to hand over. */ google?: boolean; /** The hardcoded admin: email and role stay put. */ lockIdentity?: boolean }) {
   const [state, act] = useActionState<EmployeeFormState, FormData>(action, {});
   const e = state.errors ?? {};
   if (state.created) {
@@ -36,9 +36,9 @@ export default function EmployeeForm({ employee: u, isSelf, action, google }: { 
       <FormError message={state.message} />
       <Section title={u ? "Details" : "New employee"}>
         <Field label="Name" htmlFor="name" error={e.name}><Input id="name" name="name" defaultValue={u?.name} required /></Field>
-        <Field label="Email" htmlFor="email" error={e.email} hint={google ? "The Google account they will sign in with." : undefined}><Input id="email" name="email" type="email" defaultValue={u?.email} required /></Field>
+        <Field label="Email" htmlFor="email" error={e.email} hint={lockIdentity ? "This admin signs in with a code sent to this email." : google ? "The Google account they will sign in with." : undefined}><Input id="email" name="email" type="email" defaultValue={u?.email} required readOnly={lockIdentity} /></Field>
         <Field label="Phone" htmlFor="phone" error={e.phone}><Input id="phone" name="phone" inputMode="tel" defaultValue={u?.phone ?? ""} placeholder="10-digit mobile" /></Field>
-        <Field label="Role" htmlFor="role" error={e.role} hint={isSelf ? "You cannot change your own role." : "Interns, employees and executives use the employee console and get leads automatically."}><Select id="role" name="role" defaultValue={u ? (u.role === "admin" ? "admin" : u.level) : "employee"} disabled={isSelf}><option value="intern">Intern</option><option value="employee">Employee</option><option value="executive">Executive</option><option value="admin">Admin</option></Select>{isSelf && <input type="hidden" name="role" value="admin" />}</Field>
+        <Field label="Role" htmlFor="role" error={e.role} hint={lockIdentity ? "This account stays an admin." : isSelf ? "You cannot change your own role." : "Interns, employees and executives use the employee console and get leads automatically."}><Select id="role" name="role" defaultValue={u ? (u.role === "admin" ? "admin" : u.level) : "employee"} disabled={isSelf || lockIdentity}><option value="intern">Intern</option><option value="employee">Employee</option><option value="executive">Executive</option><option value="admin">Admin</option></Select>{(isSelf || lockIdentity) && <input type="hidden" name="role" value="admin" />}</Field>
         {!u && !google && (
           <>
             <Field label="Temporary PIN" htmlFor="password" error={e.password} hint="6 digits. Leave blank to generate one. It is shown once after saving."><Input id="password" name="password" inputMode="numeric" maxLength={6} autoComplete="new-password" /></Field>

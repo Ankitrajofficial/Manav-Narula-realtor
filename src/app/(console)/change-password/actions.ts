@@ -6,12 +6,14 @@ import { one, q } from "@/lib/db";
 import { hashPassword, verifyPassword } from "@/lib/password";
 import { audit } from "@/lib/records";
 import { pinError } from "@/lib/pin";
+import { isPrimaryAdminEmail } from "@/lib/primary-admin";
 
 export interface ChangePasswordState { errors?: Record<string, string>; message?: string }
 
 export async function changePasswordAction(_p: ChangePasswordState, fd: FormData): Promise<ChangePasswordState> {
   const user = await getSession();
   if (!user) redirect("/login");
+  if (isPrimaryAdminEmail(user.email)) redirect("/admin");
   if (tooMany(`pin-change:${user.id}`, 10, 15 * 60_000)) return { message: "Too many tries. Wait a few minutes and try again." };
   const current = String(fd.get("current") ?? "");
   const next = String(fd.get("password") ?? "");

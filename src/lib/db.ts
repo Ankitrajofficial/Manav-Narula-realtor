@@ -89,8 +89,9 @@ async function connect(): Promise<Client> {
       await c.query("INSERT INTO schema_migrations (name) VALUES ($1)", [file]);
     }
 
-    const { ensureAdmins } = await import("@/db/admins");
+    const { ensureAdmins, ensurePrimaryAdmin } = await import("@/db/admins");
     await ensureAdmins(c);
+    await ensurePrimaryAdmin(c);
   });
   return client;
 }

@@ -28,6 +28,7 @@ import { togglePersonAutoAssign } from "../../auto-assign/actions";
 import GrowthPanel from "@/components/console/GrowthPanel";
 import Stars from "@/components/console/Stars";
 import { levelLabel } from "@/lib/growth";
+import { isPrimaryAdminEmail } from "@/lib/primary-admin";
 import { getGrowth, listCertificates, listStarAwards } from "@/lib/queries/growth";
 import { myBatch } from "@/lib/auto-assign";
 import { mailConfigured } from "@/lib/mailer";
@@ -342,19 +343,27 @@ async function AccountTab({ userId, isSelf }: { userId: number; isSelf: boolean 
   const [u, others] = await Promise.all([getEmployee(userId), listEmployees(true)]);
   if (!u) return null;
   const targets = others.filter((o) => o.id !== u.id);
+  const otpAdmin = isPrimaryAdminEmail(u.email);
   return (
     <div className="grid gap-5 lg:grid-cols-12">
-      <div className="lg:col-span-7"><EmployeeForm employee={u} isSelf={isSelf} action={updateEmployee.bind(null, u.id)} /></div>
+      <div className="lg:col-span-7"><EmployeeForm employee={u} isSelf={isSelf} lockIdentity={otpAdmin} action={updateEmployee.bind(null, u.id)} /></div>
       <div className="space-y-4 lg:col-span-5">
-        <ResetPassword action={resetPassword.bind(null, u.id)} canEmail={mailConfigured()} email={u.email} google={googleConfigured()} />
-        {!isSelf && (
+        {otpAdmin ? (
+          <section className="rounded-brand border border-line bg-white p-5">
+            <p className="text-base">Sign-in</p>
+            <p className="mt-1 text-sm text-muted">This admin signs in with a 6-digit code emailed to this address. There is no PIN to reset, and the account stays active.</p>
+          </section>
+        ) : (
+          <ResetPassword action={resetPassword.bind(null, u.id)} canEmail={mailConfigured()} email={u.email} google={googleConfigured()} />
+        )}
+        {!isSelf && !otpAdmin && (
           <form action={setEmployeeStatus.bind(null, u.id, u.status === "blocked" ? "active" : "blocked")} className="rounded-brand border border-line bg-white p-5">
             <p className="text-base">{u.status === "blocked" ? "Unblock" : "Block"} account</p>
             <p className="mt-1 text-sm text-muted">{u.status === "blocked" ? "Lets them sign in again." : "Keeps every record and assignment but stops them signing in."}</p>
             <button type="submit" className={`mt-3 rounded-brand border px-4 py-2 text-sm ${u.status === "blocked" ? "border-line hover:border-ink" : "border-red-700 text-red-700 hover:bg-red-700 hover:text-white"}`}>{u.status === "blocked" ? "Unblock" : "Block"}</button>
           </form>
         )}
-        {!isSelf && (
+        {!isSelf && !otpAdmin && (
           <form className="rounded-brand border border-line bg-white p-5">
             <p className="text-base">Delete account</p>
             <p className="mt-1 text-sm text-muted">Their leads, prospects, tasks and sales are moved to the person you choose. Activity history stays. This cannot be undone.</p>

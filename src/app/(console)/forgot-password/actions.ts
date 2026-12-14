@@ -7,6 +7,7 @@ import { hashPassword, verifyPassword } from "@/lib/password";
 import { audit } from "@/lib/records";
 import { mailConfigured, pinResetEmail, sendMail } from "@/lib/mailer";
 import { pinError, randomPin } from "@/lib/pin";
+import { isPrimaryAdminEmail } from "@/lib/primary-admin";
 
 /**
  * Forgot PIN, done by the employee: a 6-digit code goes to their email through the Google Apps Script mail sender
@@ -26,7 +27,8 @@ export async function requestCodeAction(_p: ForgotState, fd: FormData): Promise<
     return { error: "Email is not connected yet, so the request was passed to the admin. They will reset your PIN from the Employees page." };
   }
   const user = await one<{ id: number; name: string; email: string }>("SELECT id, name, email FROM users WHERE lower(email) = $1 AND status = 'active'", [email]);
-  if (user) {
+  // The hardcoded admin signs in with an email code, not a PIN. Same reply as an unknown address: no code is sent.
+  if (user && !isPrimaryAdminEmail(user.email)) {
     // At most one code a minute and five an hour per account.
     const recent = await one<{ minute: number; hour: number }>(
       "SELECT count(*) FILTER (WHERE created_at > now() - interval '1 minute')::int AS minute, count(*)::int AS hour FROM pin_reset_codes WHERE user_id = $1 AND created_at > now() - interval '1 hour'",
@@ -47,6 +49,7 @@ export async function requestCodeAction(_p: ForgotState, fd: FormData): Promise<
 export async function resetPinAction(_p: ForgotState, fd: FormData): Promise<ForgotState> {
   const email = String(fd.get("email") ?? "").trim().toLowerCase();
   const code = String(fd.get("code") ?? "").replace(/\D/g, "");
+  if (isPrimaryAdminEmail(email)) return { step: "code", email, errors: { code: "This code is wrong or has expired. Ask for a new one." } };
   const pin = String(fd.get("pin") ?? "");
   const confirm = String(fd.get("confirm") ?? "");
   const errors: Record<string, string> = {};
