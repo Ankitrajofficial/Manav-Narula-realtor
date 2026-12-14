@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getSession, needsNewPin } from "@/lib/auth";
+import { isPrimaryAdminEmail } from "@/lib/primary-admin";
 import { logoutAction } from "../actions";
 import ChangePasswordForm from "./ChangePasswordForm";
 
@@ -9,6 +10,7 @@ export const metadata = { title: "Change PIN", robots: { index: false } };
 export default async function ChangePasswordPage() {
   const user = await getSession();
   if (!user) redirect("/login");
+  if (isPrimaryAdminEmail(user.email)) redirect("/admin");
   const home = user.role === "admin" ? "/admin" : "/employee";
   const forced = needsNewPin(user);
   const intro = user.must_reset ? "You signed in with a temporary PIN." : "Staff now sign in with a 6-digit PIN instead of a password.";

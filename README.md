@@ -16,12 +16,12 @@ With no `DATABASE_URL` set, an embedded PostgreSQL (PGlite) is created in `web/.
 
 | Console | URL | Seeded login |
 | --- | --- | --- |
-| Admin | `/admin` | Manav Narula and Komal, from `ADMIN_MANAV_*` and `ADMIN_KOMAL_*` in `.env` (see below). Without them the seeded admin@manavnarularealtor.com / Admin@1234 is used |
+| Admin | `/admin` | `realtormanavnarula@gmail.com` signs in with an email code (hardcoded in `src/lib/primary-admin.ts`). Komal, when `ADMIN_KOMAL_*` is set, signs in with a PIN. |
 | Employee | `/employee` | arjun@manavnarularealtor.com / Employee@1234 (also priya@ and kiran@) |
 
-Sign in at `/login`. There is no self sign-up; an admin creates employees under Employees. Both admins have identical permissions (every check is `role === "admin"`); an admin cannot block, delete or demote themselves, and the last active admin cannot be blocked, deleted or demoted.
+Sign in at `/login`. Employees use a 6-digit PIN (and Google, when it is configured), including Forgot PIN. The admin address above signs in with a 6-digit code emailed to that inbox only; there is no password step, and any other address gets the same on-screen reply and no email. There is no self sign-up; an admin creates employees under Employees. Both admins have identical permissions (every check is `role === "admin"`); an admin cannot block, delete or demote themselves, and the last active admin cannot be blocked, deleted or demoted. The hardcoded admin account cannot be demoted, blocked, deleted, or given another email.
 
-The two admin accounts are created once at start-up from `ADMIN_MANAV_EMAIL` / `ADMIN_MANAV_TEMP_PASSWORD` and `ADMIN_KOMAL_EMAIL` / `ADMIN_KOMAL_TEMP_PASSWORD` (Manav's takes over the seeded admin so his history is kept). Any account with a temporary password (new accounts, Employees > Reset password, the two admins) is sent to `/change-password` at sign-in and cannot use the console until it sets its own. Admins can also change their password from Settings.
+That admin account is created or updated on every start (role admin, active, no forced password change), including when `ADMIN_MANAV_EMAIL` is unset or points somewhere else. `ADMIN_MANAV_EMAIL` is not the list of addresses that can receive a sign-in code. Komal is still created once from `ADMIN_KOMAL_EMAIL` / `ADMIN_KOMAL_TEMP_PASSWORD` and uses a PIN, including a forced change while the password is temporary. Employees with a temporary PIN are sent to `/change-password` until they set their own.
 
 ## Where things live
 
@@ -97,7 +97,7 @@ Admin > Settings > WhatsApp API stores the Meta Cloud API phone number ID and pe
 
 ## Environment
 
-See `.env.example`: `DATABASE_URL`, `SESSION_SECRET` (random string that signs login cookies), `CRM_WEBHOOK_URL`, `CRON_SECRET`, and the four `ADMIN_*` values for the two admin accounts.
+See `.env.example`: `DATABASE_URL`, `SESSION_SECRET` (random string that signs login cookies), `CRM_WEBHOOK_URL`, `CRON_SECRET`, and `ADMIN_KOMAL_*` if that second admin is used. The owner admin email is hardcoded; admin sign-in codes use the existing `MAIL_WEBHOOK_URL` and need no new variable.
 
 ## Deploy (Vercel)
 

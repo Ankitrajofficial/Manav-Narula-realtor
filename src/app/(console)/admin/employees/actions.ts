@@ -11,6 +11,7 @@ import { getGrowth } from "@/lib/queries/growth";
 import { MAX_STARS, canPromote, starsDue } from "@/lib/growth";
 import { pinError } from "@/lib/pin";
 import { googleConfigured } from "@/lib/google-auth";
+import { isPrimaryAdminEmail, PRIMARY_ADMIN_EMAIL } from "@/lib/primary-admin";
 
 export interface EmployeeFormState { errors?: Record<string, string>; message?: string; created?: { id: number; name: string; email: string; tempPassword: string; signIn: string; emailed: boolean; emailError?: string; google?: boolean } }
 export interface ResetState { tempPassword?: string; message?: string; emailed?: boolean; emailError?: string }
@@ -38,7 +39,8 @@ function validate(fd: FormData) {
 export async function createEmployee(_p: EmployeeFormState, fd: FormData): Promise<EmployeeFormState> {
   const user = await requireUser("admin");
   const { errors, name, email, phone, role, level } = validate(fd);
-  if (!errors.email && (await emailTaken(email))) errors.email = "An account with this email already exists.";
+  if (!errors.email && isPrimaryAdminEmail(email)) errors.email = "This email is the admin sign-in. It cannot be used for a new account.";
+  else if (!errors.email && (await emailTaken(email))) errors.email = "An account with this email already exists.";
   if (Object.keys(errors).length) return { errors, message: "Fix the highlighted fields." };
   const password = s(fd, "password") || tempPassword();
   const bad = pinError(password);
@@ -59,12 +61,18 @@ export async function updateEmployee(id: number, _p: EmployeeFormState, fd: Form
   const user = await requireUser("admin");
   const { errors, name, email, phone, role, level } = validate(fd);
   if (!errors.email && (await emailTaken(email, id))) errors.email = "Another account uses this email.";
+  const current = await one<{ email: string }>("SELECT email FROM users WHERE id = $1", [id]);
+  const lockedAdmin = !!current && isPrimaryAdminEmail(current.email);
+  if (lockedAdmin && !isPrimaryAdminEmail(email)) errors.email = "This admin signs in with this email. It cannot be changed.";
+  if (lockedAdmin && role !== "admin") errors.role = "This account is the admin sign-in. It has to stay an admin.";
   if (id === user.id && role !== "admin") errors.role = "You cannot remove your own admin role.";
   else if (role !== "admin" && (await isActiveAdmin(id)) && !(await anotherActiveAdmin(id))) errors.role = "At least one active admin must remain.";
   if (Object.keys(errors).length) return { errors, message: "Fix the highlighted fields." };
   const before = await one<{ level: string }>("SELECT level FROM users WHERE id = $1", [id]);
-  await q("UPDATE users SET name=$1, email=$2, phone=$3, role=$4, level=$5, promoted_at = CASE WHEN $5 = 'executive' AND level <> 'executive' THEN now() ELSE promoted_at END WHERE id=$6", [name, email, phone, role, level, id]);
-  await audit(user.id, "update", "user", id, { name, email, role, level, ...(before && before.level !== level ? { level_from: before.level } : {}) });
+  const savedEmail = lockedAdmin ? PRIMARY_ADMIN_EMAIL : email;
+  const savedRole = lockedAdmin ? "admin" : role;
+  await q("UPDATE users SET name=$1, email=$2, phone=$3, role=$4, level=$5, promoted_at = CASE WHEN $5 = 'executive' AND level <> 'executive' THEN now() ELSE promoted_at END WHERE id=$6", [name, savedEmail, phone, savedRole, level, id]);
+  await audit(user.id, "update", "user", id, { name, email: savedEmail, role: savedRole, level, ...(before && before.level !== level ? { level_from: before.level } : {}) });
   redirect(`/admin/employees/${id}?tab=account&toast=Saved`);
 }
 
@@ -72,6 +80,7 @@ export async function resetPassword(id: number, email: boolean): Promise<ResetSt
   const user = await requireUser("admin");
   const target = await one<{ id: number; name: string; email: string; role: string }>("SELECT id, name, email, role FROM users WHERE id = $1", [id]);
   if (!target) return { message: "Employee not found." };
+  if (isPrimaryAdminEmail(target.email)) return { message: "This admin signs in with an email code. There is no PIN to reset." };
   const pw = tempPassword();
   await q("UPDATE users SET password_hash = $1, must_reset = true, failed_logins = 0, locked_until = NULL, sessions_valid_from = now() WHERE id = $2", [hashPassword(pw), id]);
   await audit(user.id, "reset_password", "user", id);
@@ -84,6 +93,8 @@ export async function resetPassword(id: number, email: boolean): Promise<ResetSt
 export async function setEmployeeStatus(id: number, status: "active" | "blocked") {
   const user = await requireUser("admin");
   if (id === user.id) redirect("/admin/employees?error=You+cannot+block+yourself");
+  const account = await one<{ email: string }>("SELECT email FROM users WHERE id = $1", [id]);
+  if (status === "blocked" && account && isPrimaryAdminEmail(account.email)) redirect("/admin/employees?error=This+admin+account+cannot+be+blocked");
   if (status === "blocked" && (await isActiveAdmin(id)) && !(await anotherActiveAdmin(id))) redirect("/admin/employees?error=At+least+one+active+admin+must+remain");
   await q("UPDATE users SET status = $1 WHERE id = $2", [status, id]);
   await audit(user.id, status === "blocked" ? "block" : "unblock", "user", id);
@@ -100,6 +111,7 @@ export async function deleteEmployee(id: number, fd: FormData) {
   const to = await one<{ name: string; status: string }>("SELECT name, status FROM users WHERE id = $1", [toId]);
   if (!to || to.status !== "active") redirect(`/admin/employees/${id}?error=Choose+an+active+employee`);
   const victim = await one<{ name: string; email: string }>("SELECT name, email FROM users WHERE id = $1", [id]);
+  if (victim && isPrimaryAdminEmail(victim.email)) redirect("/admin/employees?error=This+admin+account+cannot+be+deleted");
   await reassignAndDelete(id, toId);
   await audit(user.id, "delete", "user", id, { name: victim?.name, email: victim?.email, reassigned_to: toId });
   redirect(`/admin/employees?toast=${encodeURIComponent(`Deleted. Records moved to ${to.name}`)}`);
