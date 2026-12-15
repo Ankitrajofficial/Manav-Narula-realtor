@@ -4,7 +4,7 @@ export const site = {
   tagline: "Trusted property advisors in Jalandhar since 2014",
   // Default only: the live value is Admin → Settings → founded year (getFoundedYear).
   foundedYear: 2014,
-  address: "66 Feet Rd, opp. Punjab & Sind Bank, IsharPuri Colony, Mithapur, Jalandhar, Punjab 144005",
+  address: "66 Feet Rd, opp. Punjab & Sind Bank, Mithapur, Jalandhar, Punjab 144005",
   addressShort: "66 Feet Rd, Mithapur, Jalandhar 144005",
   phone: "+91 90122 90522",
   phoneHref: "tel:+919012290522",
