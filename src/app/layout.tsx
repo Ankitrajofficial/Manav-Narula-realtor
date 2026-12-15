@@ -21,7 +21,7 @@ const orgSchema = {
   telephone: "+919012290522",
   email: site.email,
   url: site.url,
-  address: { "@type": "PostalAddress", streetAddress: "66 Feet Rd, opp. Punjab & Sind Bank, IsharPuri Colony, Mithapur", addressLocality: "Jalandhar", addressRegion: "Punjab", postalCode: "144005", addressCountry: "IN" },
+  address: { "@type": "PostalAddress", streetAddress: "66 Feet Rd, opp. Punjab & Sind Bank, Mithapur", addressLocality: "Jalandhar", addressRegion: "Punjab", postalCode: "144005", addressCountry: "IN" },
   aggregateRating: { "@type": "AggregateRating", ratingValue: site.rating, reviewCount: site.reviews },
   openingHours: "Mo-Sa 10:00-19:00",
   areaServed: "Jalandhar",

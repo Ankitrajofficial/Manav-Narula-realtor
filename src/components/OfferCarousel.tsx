@@ -25,7 +25,7 @@ export default function OfferCarousel({ offers }: { offers: OfferSlide[] }) {
   }, []);
   useEffect(() => {
     if (n < 2 || paused || reduced) return;
-    const t = setInterval(() => setI((x) => (x + 1) % n), 6000);
+    const t = setInterval(() => setI((x) => (x + 1) % n), 7000);
     return () => clearInterval(t);
   }, [n, paused, reduced]);
 

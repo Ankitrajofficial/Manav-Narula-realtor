@@ -6,7 +6,7 @@ import { unsplash } from "@/lib/format";
 import type { Banner } from "@/lib/site-data";
 import Icon from "./Icon";
 
-const AUTOPLAY_MS = 2000;
+const AUTOPLAY_MS = 3000;
 const SWIPE_PX = 40;
 
 /**
@@ -33,7 +33,7 @@ function SlideImage({ banner: b, first }: { banner: Banner; first: boolean }) {
 /**
  * Home hero, managed under Admin → Banners. Phones: a 4:5 frame (at most 78% of the screen height) with the text over the
  * image at the bottom left, swipe to change slides. Larger screens: 16:7 (at most 80% of the screen height) with arrows.
- * Slides change every 2 s, pausing while a finger is on the hero or while a keyboard user has tabbed into it (clicks and
+ * Slides change every 3 s, pausing while a finger is on the hero or while a keyboard user has tabbed into it (clicks and
  * taps do not pause it). Slides move sideways, in the direction of travel, including for visitors who prefer reduced motion (client's decision).
  * A slide whose image carries its own text ("Image has its own text") shows the image alone, linked as a whole.
  */
@@ -57,7 +57,7 @@ export default function BannerCarousel({ banners }: { banners: Banner[] }) {
     setSeen((s) => (s.has(t) && s.has(after) ? s : new Set([...s, t, after])));
   };
 
-  // Restarts after every change, so a manual move gets a full 2 s too.
+  // Restarts after every change, so a manual move gets a full 3 s too.
   useEffect(() => {
     if (n < 2 || touching || focused) return;
     const t = setTimeout(() => go(i + 1), AUTOPLAY_MS);
