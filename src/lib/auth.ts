@@ -63,7 +63,7 @@ export async function startSession(userId: number, via: SignInMethod): Promise<v
 
 /**
  * Where a signed-in person must go first: /change-password until they have their own PIN.
- * Google sign-ins, the admin email code, and the hardcoded admin account skip this (that account has no password step).
+ * Google sign-ins and email-code sign-ins skip this for that session. The hardcoded admin account has no PIN step either.
  */
 export const needsNewPin = (u: Pick<SessionUser, "must_reset" | "pin_set" | "via" | "email">) =>
   u.via !== "google" && u.via !== "otp" && !isPrimaryAdminEmail(u.email) && (!!u.must_reset || !u.pin_set);

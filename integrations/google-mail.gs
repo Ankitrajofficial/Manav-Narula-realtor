@@ -2,8 +2,11 @@
  * Website email sender (Google Apps Script), running on the business Gmail (realtormanavnarula@gmail.com).
  *
  * The website POSTs { to, subject, html, text, name } to MAIL_WEBHOOK_URL. Used for employee sign-in details (new
- * account, admin PIN reset) and for "Forgot PIN": any employee can enter their email on the sign-in page and gets a
- * one-time 6-digit code from here to set a new PIN themselves. Mail goes out from the Gmail account that deploys this.
+ * account, admin PIN reset), "Forgot PIN", and staff sign-in codes: any active staff account can enter their email
+ * on the sign-in page and gets a one-time 6-digit code from here. Mail goes out from the Gmail account that deploys this.
+ *
+ * There is no recipient allow-list in this script. The website only posts addresses it already knows (staff accounts
+ * and the messages above). Strangers are kept out by the ?key= secret, not by locking the "to" address.
  *
  * Setup (signed in as realtormanavnarula@gmail.com):
  *  1. Go to https://script.google.com → New project. Name it "Website mail".
