@@ -38,7 +38,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         </div>
         <div className="rounded-brand border border-line bg-white p-6">
           <h1 className="font-heading text-2xl">Sign in</h1>
-          <p className="mt-1 text-sm text-muted">{google ? "Employees use the Google account whose email was added for them, or a PIN. The admin uses an email code below. There is no self sign-up." : "Employees use an email and 6-digit PIN. The admin uses an email code below. There is no self sign-up."}</p>
+          <p className="mt-1 text-sm text-muted">{google ? "Sign in with Google, a PIN, or an email code. There is no self sign-up." : "Sign in with a PIN or an email code. There is no self sign-up."}</p>
           {reset && <p className="mt-3 rounded-brand border border-accent px-3 py-2 text-sm text-accent-ink">Your PIN was reset. Sign in with the new one.</p>}
           {message && <p className="mt-3 rounded-brand border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700">{message}</p>}
           {google ? (
@@ -53,8 +53,8 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
             </>
           ) : <LoginForm />}
           <div className="mt-6 border-t border-line pt-5">
-            <h2 className="font-heading text-lg">Admin</h2>
-            <p className="mt-1 text-sm text-muted">Enter the admin email. A 6-digit code arrives by email. There is no password.</p>
+            <h2 className="font-heading text-lg">Sign in with an email code</h2>
+            <p className="mt-1 text-sm text-muted">Enter the email on your staff account. A 6-digit code arrives by email. Your PIN still works.</p>
             <AdminOtpForm />
           </div>
         </div>

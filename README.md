@@ -19,7 +19,7 @@ With no `DATABASE_URL` set, an embedded PostgreSQL (PGlite) is created in `web/.
 | Admin | `/admin` | `realtormanavnarula@gmail.com` signs in with an email code (hardcoded in `src/lib/primary-admin.ts`). Komal, when `ADMIN_KOMAL_*` is set, signs in with a PIN. |
 | Employee | `/employee` | arjun@manavnarularealtor.com / Employee@1234 (also priya@ and kiran@) |
 
-Sign in at `/login`. Employees use a 6-digit PIN (and Google, when it is configured), including Forgot PIN. The admin address above signs in with a 6-digit code emailed to that inbox only; there is no password step, and any other address gets the same on-screen reply and no email. There is no self sign-up; an admin creates employees under Employees. Both admins have identical permissions (every check is `role === "admin"`); an admin cannot block, delete or demote themselves, and the last active admin cannot be blocked, deleted or demoted. The hardcoded admin account cannot be demoted, blocked, deleted, or given another email.
+Sign in at `/login`. Staff can use a 6-digit PIN (and Google, when it is configured), including Forgot PIN, or an email code sent to an active account. Any other address gets the same on-screen reply and no email. A code signs the person into their own console (admin or employee) and does not force a PIN change. The hardcoded admin address still does not use a PIN. There is no self sign-up; an admin creates employees under Employees. Both admins have identical permissions (every check is `role === "admin"`); an admin cannot block, delete or demote themselves, and the last active admin cannot be blocked, deleted or demoted. The hardcoded admin account cannot be demoted, blocked, deleted, or given another email.
 
 That admin account is created or updated on every start (role admin, active, no forced password change), including when `ADMIN_MANAV_EMAIL` is unset or points somewhere else. `ADMIN_MANAV_EMAIL` is not the list of addresses that can receive a sign-in code. Komal is still created once from `ADMIN_KOMAL_EMAIL` / `ADMIN_KOMAL_TEMP_PASSWORD` and uses a PIN, including a forced change while the password is temporary. Employees with a temporary PIN are sent to `/change-password` until they set their own.
 
@@ -97,7 +97,7 @@ Admin > Settings > WhatsApp API stores the Meta Cloud API phone number ID and pe
 
 ## Environment
 
-See `.env.example`: `DATABASE_URL`, `SESSION_SECRET` (random string that signs login cookies), `CRM_WEBHOOK_URL`, `CRON_SECRET`, and `ADMIN_KOMAL_*` if that second admin is used. The owner admin email is hardcoded; admin sign-in codes use the existing `MAIL_WEBHOOK_URL` and need no new variable.
+See `.env.example`: `DATABASE_URL`, `SESSION_SECRET` (random string that signs login cookies), `CRM_WEBHOOK_URL`, `CRON_SECRET`, and `ADMIN_KOMAL_*` if that second admin is used. The owner admin email is hardcoded. Staff sign-in codes use the existing `MAIL_WEBHOOK_URL` and need no new variable.
 
 ## Deploy (Vercel)
 

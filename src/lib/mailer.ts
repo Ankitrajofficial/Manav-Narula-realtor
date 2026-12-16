@@ -4,7 +4,7 @@ import { site } from "@/data/site";
 /**
  * Sends email through MAIL_WEBHOOK_URL: a Google Apps Script web app (integrations/google-mail.gs) running on the
  * business Gmail, so mail goes out from that address. The URL carries ?key=<secret>. Used for employee sign-in
- * details, Forgot PIN, and the admin sign-in code. Never throws: returns the outcome.
+ * details, Forgot PIN, and staff sign-in codes. Never throws: returns the outcome.
  */
 export type MailResult = { ok: true } | { ok: false; error: string };
 
@@ -77,7 +77,7 @@ export function pinResetEmail(p: { name: string; email: string; code: string; mi
   return { to: p.email, subject, html, text };
 }
 
-/** One-time code for the hardcoded admin address (sign-in, not a PIN reset). */
+/** One-time code for any active staff account signing in (not a PIN reset). */
 export function adminSignInEmail(p: { name: string; email: string; code: string; minutes: number }) {
   const url = signInUrl();
   const first = p.name.split(" ")[0] || p.name;
