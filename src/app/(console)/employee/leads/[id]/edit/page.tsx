@@ -10,9 +10,9 @@ export default async function EditLeadPage({ params }: { params: Promise<{ id: s
   const user = await requireUser("employee");
   const id = Number((await params).id);
   if (!Number.isInteger(id)) notFound();
-  const record = await getLead(id, { userId: user.id });
+  const [record, localities, sources, tags, properties, projects] = await Promise.all([getLead(id, { userId: user.id }), listLocalities(), listSources(), listTags(), propertyOptions(), projectOptions()]);
   if (!record) notFound();
-  const [localities, sources, tags, employees, properties, projects] = await Promise.all([listLocalities(), listSources(), listTags(), Promise.resolve([]), propertyOptions(), projectOptions()]);
+  const employees: never[] = [];
   return (
     <>
       <PageHeader title={`Edit ${record.name}`} />

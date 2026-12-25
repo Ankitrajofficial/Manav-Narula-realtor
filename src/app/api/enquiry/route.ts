@@ -4,6 +4,7 @@ import { one, q } from "@/lib/db";
 import { toE164 } from "@/lib/records";
 import { suggestProperties } from "@/lib/site-data";
 import { forwardLeads } from "@/lib/lead-webhook";
+import { afterWork } from "@/lib/after-work";
 import { runAutoAssign } from "@/lib/auto-assign";
 import { notifyAdmins } from "@/lib/notify";
 
@@ -60,7 +61,7 @@ export async function POST(req: Request) {
     console.log("[lead]", lead!.id, name, phone);
     await notifyAdmins({ kind: "new_lead", title: `New enquiry: ${name}`, body: `${phone} · ${how}`, path: `leads/${lead!.id}` });
     void forwardLeads([lead!.id]);
-    await runAutoAssign();
+    afterWork("auto-assign", () => runAutoAssign());
     const suggestions = source === "popup_consultation" ? await suggestProperties({ interest, budget: body.budget ? String(body.budget) : null, locality }).catch(() => []) : undefined;
     return NextResponse.json({ ok: true, id: lead!.id, suggestions });
   } catch (err) {

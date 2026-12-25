@@ -21,11 +21,28 @@ export const projectOptions = () => q<{ id: number; name: string; developer: str
 
 /** Bell count: unread notifications (new enquiries, assignments; see lib/notify) plus follow-ups due today or overdue. */
 export async function notificationCount(userId: number, role: string): Promise<number> {
+  const bell = await notificationBell(userId, role);
+  return bell.count;
+}
+
+/** Bell count and latest id in one round trip: every console layout used to ask for these separately. */
+export async function notificationBell(userId: number, role: string): Promise<{ count: number; latestId: number }> {
+  const chrome = await consoleChrome(userId, role);
+  return { count: chrome.count, latestId: chrome.latestId };
+}
+
+/** Layout chrome in one round trip: bell count, latest notification id, and whether old prospects still exist. */
+export async function consoleChrome(userId: number, role: string): Promise<{ count: number; latestId: number; olderProspects: number }> {
   const mine = role === "admin" ? "" : `AND assigned_to = ${Number(userId)}`;
-  // One round trip: this runs on every console page and on every bell poll.
   const due = `next_follow_up_at <= (date_trunc('day', now()) + interval '1 day') AND status NOT IN ('Closed won','Closed lost') ${mine}`;
-  const r = await one<{ n: number }>(`SELECT (SELECT count(*) FROM leads WHERE ${due}) + (SELECT count(*) FROM prospects WHERE ${due}) + (SELECT count(*) FROM notifications WHERE user_id = $1 AND read_at IS NULL) AS n`, [userId]);
-  return Number(r?.n ?? 0);
+  const older = role === "admin" ? `(SELECT count(*)::int FROM prospects)` : `(SELECT count(*)::int FROM prospects WHERE assigned_to = $1 OR added_by = $1)`;
+  const r = await one<{ n: number; latest: number | null; older: number }>(
+    `SELECT (SELECT count(*) FROM leads WHERE ${due}) + (SELECT count(*) FROM prospects WHERE ${due}) + (SELECT count(*) FROM notifications WHERE user_id = $1 AND read_at IS NULL) AS n,
+            (SELECT max(id) FROM notifications WHERE user_id = $1) AS latest,
+            ${older} AS older`,
+    [userId],
+  );
+  return { count: Number(r?.n ?? 0), latestId: Number(r?.latest ?? 0), olderProspects: Number(r?.older ?? 0) };
 }
 
 export interface StoredNotification { id: number; kind: string; title: string; body: string | null; href: string | null; created_at: Date; read_at: Date | null }

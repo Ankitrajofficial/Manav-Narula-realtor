@@ -1,30 +1,45 @@
 import "server-only";
 import { one, q } from "@/lib/db";
 
-const n = async (sql: string, params: unknown[] = []) => Number((await one<{ n: number | string }>(sql, params))?.n ?? 0);
 const OPEN = "status NOT IN ('Closed won','Closed lost')";
 
 export async function adminStats() {
-  const [leadsToday, leadsWeek, hot, followUpsToday, siteVisitsWeek, salesMonth] = await Promise.all([
-    n("SELECT count(*)::int AS n FROM leads WHERE created_at >= date_trunc('day', now())"),
-    n("SELECT count(*)::int AS n FROM leads WHERE created_at >= date_trunc('week', now())"),
-    n(`SELECT count(*)::int AS n FROM leads WHERE status = 'Hot lead'`),
-    n(`SELECT count(*)::int AS n FROM leads WHERE ${OPEN} AND next_follow_up_at >= date_trunc('day', now()) AND next_follow_up_at < date_trunc('day', now()) + interval '1 day'`),
-    n("SELECT count(DISTINCT lead_id)::int AS n FROM lead_activities WHERE to_status = 'Site visit' AND created_at >= date_trunc('week', now())"),
-    // Approved only: an employee's unapproved sale is a claim until the admin confirms it.
-    n("SELECT coalesce(sum(deal_value),0)::bigint AS n FROM sales WHERE status = 'Approved' AND sale_date >= date_trunc('month', now())::date"),
-  ]);
-  return { leadsToday, leadsWeek, hot, followUpsToday, siteVisitsWeek, salesMonth };
+  const { stats } = await adminDashboardCounts();
+  return stats;
 }
 
 /** What is waiting on the admin: each of these stays stuck until someone acts. */
 export async function adminAttention() {
-  const [unassigned, overdue, salesToApprove] = await Promise.all([
-    n(`SELECT count(*)::int AS n FROM leads WHERE assigned_to IS NULL AND ${OPEN}`),
-    n(`SELECT (SELECT count(*) FROM leads WHERE ${OPEN} AND next_follow_up_at < now()) + (SELECT count(*) FROM prospects WHERE ${OPEN} AND next_follow_up_at < now()) AS n`),
-    n("SELECT count(*)::int AS n FROM sales WHERE status = 'Pending approval'"),
-  ]);
-  return { unassigned, overdue, salesToApprove };
+  const { attention } = await adminDashboardCounts();
+  return attention;
+}
+
+/** One round trip for every dashboard tile and attention count. */
+export async function adminDashboardCounts() {
+  const row = await one<{
+    leads_today: number; leads_week: number; hot: number; follow_ups_today: number; site_visits_week: number; sales_month: string | number;
+    unassigned: number; overdue: number; sales_to_approve: number;
+  }>(`SELECT
+      (SELECT count(*)::int FROM leads WHERE created_at >= date_trunc('day', now())) AS leads_today,
+      (SELECT count(*)::int FROM leads WHERE created_at >= date_trunc('week', now())) AS leads_week,
+      (SELECT count(*)::int FROM leads WHERE status = 'Hot lead') AS hot,
+      (SELECT count(*)::int FROM leads WHERE ${OPEN} AND next_follow_up_at >= date_trunc('day', now()) AND next_follow_up_at < date_trunc('day', now()) + interval '1 day') AS follow_ups_today,
+      (SELECT count(DISTINCT lead_id)::int FROM lead_activities WHERE to_status = 'Site visit' AND created_at >= date_trunc('week', now())) AS site_visits_week,
+      (SELECT coalesce(sum(deal_value),0)::bigint FROM sales WHERE status = 'Approved' AND sale_date >= date_trunc('month', now())::date) AS sales_month,
+      (SELECT count(*)::int FROM leads WHERE assigned_to IS NULL AND ${OPEN}) AS unassigned,
+      ((SELECT count(*) FROM leads WHERE ${OPEN} AND next_follow_up_at < now()) + (SELECT count(*) FROM prospects WHERE ${OPEN} AND next_follow_up_at < now()))::int AS overdue,
+      (SELECT count(*)::int FROM sales WHERE status = 'Pending approval') AS sales_to_approve`);
+  return {
+    stats: {
+      leadsToday: Number(row?.leads_today ?? 0),
+      leadsWeek: Number(row?.leads_week ?? 0),
+      hot: Number(row?.hot ?? 0),
+      followUpsToday: Number(row?.follow_ups_today ?? 0),
+      siteVisitsWeek: Number(row?.site_visits_week ?? 0),
+      salesMonth: Number(row?.sales_month ?? 0),
+    },
+    attention: { unassigned: Number(row?.unassigned ?? 0), overdue: Number(row?.overdue ?? 0), salesToApprove: Number(row?.sales_to_approve ?? 0) },
+  };
 }
 
 export async function leadsPerDay(days = 30) {
@@ -74,15 +89,20 @@ export function todaysFollowUps(userId: number) {
 }
 
 export async function employeeStats(userId: number) {
-  const [assigned, followUpsToday, hot, salesMonth] = await Promise.all([
-    n(`SELECT count(*)::int AS n FROM leads WHERE assigned_to = $1 AND ${OPEN}`, [userId]),
-    n(`SELECT (SELECT count(*) FROM leads WHERE assigned_to = $1 AND ${OPEN} AND next_follow_up_at < date_trunc('day', now()) + interval '1 day') + (SELECT count(*) FROM prospects WHERE assigned_to = $1 AND ${OPEN} AND next_follow_up_at < date_trunc('day', now()) + interval '1 day') AS n`, [userId]),
-    n("SELECT (SELECT count(*) FROM leads WHERE assigned_to = $1 AND status = 'Hot lead') + (SELECT count(*) FROM prospects WHERE assigned_to = $1 AND status = 'Hot lead') AS n", [userId]),
-    n("SELECT coalesce(sum(deal_value),0)::bigint AS n FROM sales WHERE employee_id = $1 AND sale_date >= date_trunc('month', now())::date", [userId]),
-  ]);
-  return { assigned, followUpsToday, hot, salesMonth };
+  const row = await one<{ assigned: number; follow_ups_today: number; hot: number; sales_month: string | number }>(
+    `SELECT
+      (SELECT count(*)::int FROM leads WHERE assigned_to = $1 AND ${OPEN}) AS assigned,
+      ((SELECT count(*) FROM leads WHERE assigned_to = $1 AND ${OPEN} AND next_follow_up_at < date_trunc('day', now()) + interval '1 day')
+        + (SELECT count(*) FROM prospects WHERE assigned_to = $1 AND ${OPEN} AND next_follow_up_at < date_trunc('day', now()) + interval '1 day'))::int AS follow_ups_today,
+      ((SELECT count(*) FROM leads WHERE assigned_to = $1 AND status = 'Hot lead')
+        + (SELECT count(*) FROM prospects WHERE assigned_to = $1 AND status = 'Hot lead'))::int AS hot,
+      (SELECT coalesce(sum(deal_value),0)::bigint FROM sales WHERE employee_id = $1 AND sale_date >= date_trunc('month', now())::date) AS sales_month`,
+    [userId],
+  );
+  return { assigned: Number(row?.assigned ?? 0), followUpsToday: Number(row?.follow_ups_today ?? 0), hot: Number(row?.hot ?? 0), salesMonth: Number(row?.sales_month ?? 0) };
 }
 
 export function tasksDueThisWeek(userId: number) {
   return q<{ id: number; title: string; due_date: Date | null; priority: string; status: string }>("SELECT id, title, due_date, priority, status FROM tasks WHERE assigned_to = $1 AND status <> 'Done' AND (due_date IS NULL OR due_date < (date_trunc('week', now()) + interval '7 days')::date) ORDER BY due_date NULLS LAST, priority", [userId]);
 }
+

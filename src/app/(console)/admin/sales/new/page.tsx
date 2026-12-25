@@ -10,11 +10,13 @@ import { createSale } from "../actions";
 export default async function NewSalePage({ searchParams }: { searchParams: Promise<{ lead?: string; prospect?: string; employee?: string }> }) {
   await requireUser("admin");
   const sp = await searchParams;
-  const [employees, leads, prospects, properties] = await Promise.all([listEmployees(), leadOptions(), prospectOptions(), salePropertyOptions()]);
   const lead_id = sp.lead ? Number(sp.lead) : null;
   const prospect_id = sp.prospect ? Number(sp.prospect) : null;
-  const linked = lead_id ? await one<{ assigned_to: number | null; property_id: number | null }>("SELECT assigned_to, property_id FROM leads WHERE id=$1", [lead_id])
-    : prospect_id ? await one<{ assigned_to: number | null; property_id: number | null }>("SELECT assigned_to, NULL::int AS property_id FROM prospects WHERE id=$1", [prospect_id]) : null;
+  const [employees, leads, prospects, properties, linked] = await Promise.all([
+    listEmployees(), leadOptions(undefined, lead_id), prospectOptions(undefined, prospect_id), salePropertyOptions(),
+    lead_id ? one<{ assigned_to: number | null; property_id: number | null }>("SELECT assigned_to, property_id FROM leads WHERE id=$1", [lead_id])
+      : prospect_id ? one<{ assigned_to: number | null; property_id: number | null }>("SELECT assigned_to, NULL::int AS property_id FROM prospects WHERE id=$1", [prospect_id]) : Promise.resolve(null),
+  ]);
   return (
     <div className="max-w-3xl">
       <PageHeader title="Record sale" description="Sales recorded by the admin are approved immediately." />

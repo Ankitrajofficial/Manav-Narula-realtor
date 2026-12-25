@@ -113,7 +113,11 @@ export default async function EmployeeProfilePage({ params, searchParams }: { pa
   const isSelf = u.id === me.id;
   const base = `/admin/employees/${u.id}`;
   const first = u.name.split(" ")[0];
-  const [stats, counts] = await Promise.all([profileStats(u.id), countAssigned(u.id)]);
+  const [stats, counts, overview] = await Promise.all([
+    profileStats(u.id),
+    countAssigned(u.id),
+    tab === "overview" ? Promise.all([activityPerDay(u.id), leadsByStatus(u.id), recentActivity(u.id, 8), listTasks({}, { assignedTo: u.id, all: true })]) : Promise.resolve(null),
+  ]);
   const tabCount: Partial<Record<Tab, number>> = { tasks: stats.openTasks, leads: counts.leads, prospects: counts.prospects, sales: stats.sales.count + stats.pendingSales };
 
   return (
@@ -151,7 +155,7 @@ export default async function EmployeeProfilePage({ params, searchParams }: { pa
         ))}
       </nav>
 
-      {tab === "overview" && <Overview userId={u.id} base={base} stats={stats} />}
+      {tab === "overview" && overview && <Overview base={base} stats={stats} perDay={overview[0]} byStatus={overview[1]} activity={overview[2]} tasks={overview[3]} />}
       {tab === "growth" && <GrowthTab userId={u.id} base={base} autoAssign={u.auto_assign} />}
       {tab === "tasks" && <TasksTab userId={u.id} name={u.name} />}
       {tab === "leads" && <LeadsTab userId={u.id} name={u.name} base={base} total={counts.leads} />}
@@ -163,8 +167,7 @@ export default async function EmployeeProfilePage({ params, searchParams }: { pa
   );
 }
 
-async function Overview({ userId, base, stats }: { userId: number; base: string; stats: Awaited<ReturnType<typeof profileStats>> }) {
-  const [perDay, byStatus, activity, tasks] = await Promise.all([activityPerDay(userId), leadsByStatus(userId), recentActivity(userId, 8), listTasks({}, { assignedTo: userId, all: true })]);
+function Overview({ base, stats, perDay, byStatus, activity, tasks }: { base: string; stats: Awaited<ReturnType<typeof profileStats>>; perDay: Awaited<ReturnType<typeof activityPerDay>>; byStatus: Awaited<ReturnType<typeof leadsByStatus>>; activity: Awaited<ReturnType<typeof recentActivity>>; tasks: Awaited<ReturnType<typeof listTasks>> }) {
   const open = tasks.rows.filter((t) => t.status !== "Done").slice(0, 5);
   return (
     <div className="space-y-5">

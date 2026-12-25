@@ -20,9 +20,8 @@ const FOLLOWUP_STARTER = "Hello {{name}}, just checking that our last message re
 export default async function CampaignPage({ params }: { params: Promise<{ id: string }> }) {
   await requireUser("admin");
   const id = Number((await params).id);
-  const c = id ? await getCampaign(id) : null;
+  const [c, { localities, tags }, cfg, messages, followups, received, projects] = await Promise.all([id ? getCampaign(id) : Promise.resolve(null), audienceOptions(), getWhatsAppConfig(), id ? listMessages(id) : Promise.resolve([]), id ? listFollowups(id) : Promise.resolve([]), id ? receivedCount(id) : Promise.resolve(0), q<{ id: number; name: string }>("SELECT id, name FROM projects ORDER BY name")]);
   if (!c) notFound();
-  const [{ localities, tags }, cfg, messages, followups, received, projects] = await Promise.all([audienceOptions(), getWhatsAppConfig(), listMessages(id), listFollowups(id), receivedCount(id), q<{ id: number; name: string }>("SELECT id, name FROM projects ORDER BY name")]);
   const connected = isConfigured(cfg);
   const sched = c.scheduled_at ? new Date(c.scheduled_at) : null;
   const schedIso = sched ? new Date(sched.getTime() - sched.getTimezoneOffset() * 60000).toISOString() : null;

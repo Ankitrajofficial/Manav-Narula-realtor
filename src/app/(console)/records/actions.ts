@@ -7,7 +7,7 @@ import { audit, logActivity, toE164 } from "@/lib/records";
 import { LEAD_STATUSES } from "@/lib/console";
 import { forwardLeads } from "@/lib/lead-webhook";
 import { notifyAssignee, type NotifyInput } from "@/lib/notify";
-import { describeAssign, runAutoAssign } from "@/lib/auto-assign";
+import { runAutoAssign } from "@/lib/auto-assign";
 import { leadFilters } from "@/lib/queries/leads";
 import { prospectFilters } from "@/lib/queries/prospects";
 
@@ -52,14 +52,22 @@ async function changeStatus(kind: Kind, rec: Rec, status: string, user: SessionU
   const extra = kind === "prospect" ? ", last_contacted_at = now()" : "";
   await q(`UPDATE ${table(kind)} SET status = $1, updated_at = now()${extra} WHERE id = $2`, [status, rec.id]);
   await logActivity({ [kind === "lead" ? "leadId" : "prospectId"]: rec.id, userId: user.id, type: "status", body: `Status changed to ${status}`, fromStatus: rec.status, toStatus: status });
-  // A lead leaving "New" may finish someone's batch, which hands them the next one.
-  if (assignAfter && kind === "lead" && rec.status === "New") return describeAssign(await runAutoAssign(), { me: user.name, quiet: true });
+  // A lead leaving "New" may finish someone's batch. Run after the response so the save is not blocked on Sydney.
+  if (assignAfter && kind === "lead" && rec.status === "New") {
+    const { afterWork } = await import("@/lib/after-work");
+    afterWork("auto-assign", () => runAutoAssign());
+  }
   return "";
 }
 /** Joins an action's own message with an optional auto-assign note. */
 const withNote = (msg: string, note: string) => (note ? `${msg}. ${note}` : msg);
 /** Auto-assign after an admin change to leads; "" when nothing was handed out. */
-const assignNote = async (kind: Kind, user: SessionUser) => (kind === "lead" ? describeAssign(await runAutoAssign(), { me: user.name, quiet: true }) : "");
+const assignNote = async (kind: Kind, user: SessionUser) => {
+  if (kind !== "lead") return "";
+  const { afterWork } = await import("@/lib/after-work");
+  afterWork("auto-assign", () => runAutoAssign());
+  return "";
+};
 
 export async function setStatusAction(fd: FormData) {
   const user = await requireUser();
@@ -237,11 +245,16 @@ export async function saveLeadAction(prev: RecordFormState, fd: FormData): Promi
   if (!Object.keys(errors).length && user.role !== "admin") {
     const current = id ? await one<{ phone: string }>("SELECT phone FROM leads WHERE id = $1", [id]) : null;
     if (current?.phone !== phone) {
-      const lead = await one<{ id: number }>("SELECT id FROM leads WHERE phone = $1 AND id <> $2", [phone, id]);
-      const prospect = lead ? null : await one<{ id: number }>("SELECT id FROM prospects WHERE phone = $1", [phone]);
-      if (lead || prospect) {
+      const dupe = await one<{ kind: string; id: number }>(
+        `SELECT 'lead' AS kind, id FROM leads WHERE phone = $1 AND id <> $2
+         UNION ALL
+         SELECT 'prospect', id FROM prospects WHERE phone = $1
+         LIMIT 1`,
+        [phone, id],
+      );
+      if (dupe) {
         errors.phone = IN_SYSTEM;
-        await audit(user.id, "duplicate_blocked", lead ? "lead" : "prospect", lead?.id ?? prospect?.id ?? null);
+        await audit(user.id, "duplicate_blocked", dupe.kind, dupe.id);
       }
     }
   }
@@ -266,12 +279,15 @@ export async function saveLeadAction(prev: RecordFormState, fd: FormData): Promi
   const row = await one<{ id: number }>("INSERT INTO leads (name, phone, email, interest, budget, locality, source, notes, property_id, project_id, assigned_to, created_by, whatsapp_opt_in, tags) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb) RETURNING id",
     [v.name, phone, v.email || null, v.interest || null, v.budget || null, v.locality || null, v.source || "Walk-in", v.notes || null, v.property_id ? Number(v.property_id) : null, v.project_id ? Number(v.project_id) : null, assigned ?? user.id, user.id, v.whatsapp_opt_in, json(v.tags)]);
   const newId = row!.id;
+  const ownerId = assigned ?? user.id;
   await logActivity({ leadId: newId, userId: user.id, type: "created", body: `Lead added manually (${v.source || "Walk-in"})`, toStatus: "New" });
   void forwardLeads([newId]);
-  if (assigned) {
-    const emp = await one<{ name: string }>("SELECT name FROM users WHERE id = $1", [assigned]);
+  if (ownerId !== user.id) {
+    const emp = await one<{ name: string }>("SELECT name FROM users WHERE id = $1", [ownerId]);
     await logActivity({ leadId: newId, userId: user.id, type: "assign", body: `Assigned to ${emp?.name ?? "employee"}` });
-    await notifyAssignee(assigned, user.id, recordNote("lead", newId, v.name, user.name));
+    await notifyAssignee(ownerId, user.id, recordNote("lead", newId, v.name, user.name));
+  } else if (user.role === "admin" && assigned) {
+    await logActivity({ leadId: newId, userId: user.id, type: "assign", body: `Assigned to ${user.name}` });
   }
   await audit(user.id, "create", "lead", newId);
   if (v.and_another) redirect(toastTo(safePath(returnTo, `${base(user)}/leads/new`), `${v.name} saved`));

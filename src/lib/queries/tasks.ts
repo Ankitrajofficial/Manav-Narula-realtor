@@ -21,13 +21,17 @@ const SELECT = `SELECT t.*, u.name AS assignee_name, c.name AS creator_name,
   CASE WHEN t.lead_id IS NOT NULL THEN 'lead' WHEN t.prospect_id IS NOT NULL THEN 'prospect' ELSE NULL END AS linked_kind,
   COALESCE(t.lead_id, t.prospect_id) AS linked_id,
   (t.due_date IS NOT NULL AND t.due_date < current_date AND t.status <> 'Done') AS overdue,
-  (SELECT count(*)::int FROM task_records r WHERE r.task_id = t.id AND r.lead_id IS NOT NULL) AS lead_count,
-  (SELECT count(*)::int FROM task_records r WHERE r.task_id = t.id AND r.prospect_id IS NOT NULL) AS prospect_count
+  COALESCE(rc.lead_count, 0) AS lead_count,
+  COALESCE(rc.prospect_count, 0) AS prospect_count
   FROM tasks t
   LEFT JOIN users u ON u.id = t.assigned_to
   LEFT JOIN users c ON c.id = t.created_by
   LEFT JOIN leads l ON l.id = t.lead_id
-  LEFT JOIN prospects p ON p.id = t.prospect_id`;
+  LEFT JOIN prospects p ON p.id = t.prospect_id
+  LEFT JOIN (
+    SELECT task_id, count(*) FILTER (WHERE lead_id IS NOT NULL)::int AS lead_count, count(*) FILTER (WHERE prospect_id IS NOT NULL)::int AS prospect_count
+    FROM task_records GROUP BY task_id
+  ) rc ON rc.task_id = t.id`;
 
 const SORTS: Record<string, string> = { title: "t.title", assignee: "u.name", due_date: "t.due_date", priority: "t.priority", status: "t.status", created_at: "t.created_at" };
 
@@ -44,23 +48,72 @@ function where(f: TaskFilters): { sql: string; params: unknown[] } {
   return { sql: conds.length ? `WHERE ${conds.join(" AND ")}` : "", params };
 }
 
-export async function listTasks(sp: Record<string, string | undefined>, opts: { assignedTo?: number; all?: boolean } = {}) {
+/** Open tasks stay unbounded so the board groups stay complete. Finished tasks are capped unless an export asks for every row. */
+const DONE_CAP = 80;
+const OPEN_CAP = 400;
+
+export async function listTasks(sp: Record<string, string | undefined>, opts: { assignedTo?: number; all?: boolean; unbounded?: boolean } = {}) {
   const f: TaskFilters = { q: sp.q, status: sp.status, assignee: sp.assignee, priority: sp.priority, assignedTo: opts.assignedTo };
   const w = where(f);
   const sort = sortOf(sp, SORTS, "created_at");
   const { page, size, offset } = pageOf(sp, 20);
   const orderSql = sp.sort ? sort.sql : "t.status = 'Done' ASC, t.due_date ASC NULLS LAST, t.created_at DESC";
+  const countSql = `SELECT count(*)::int AS n FROM tasks t LEFT JOIN users u ON u.id = t.assigned_to LEFT JOIN leads l ON l.id = t.lead_id LEFT JOIN prospects p ON p.id = t.prospect_id ${w.sql}`;
+  if (opts.all && !opts.unbounded && sp.status !== "Done") {
+    const openWhere = w.sql ? `${w.sql} AND t.status <> 'Done'` : `WHERE t.status <> 'Done'`;
+    const doneWhere = w.sql ? `${w.sql} AND t.status = 'Done'` : `WHERE t.status = 'Done'`;
+    const [countRow, open, done] = await Promise.all([
+      one<{ n: number }>(countSql, w.params),
+      q<TaskRow>(`${SELECT} ${openWhere} ORDER BY ${orderSql} LIMIT ${OPEN_CAP}`, w.params),
+      q<TaskRow>(`${SELECT} ${doneWhere} ORDER BY t.updated_at DESC LIMIT ${DONE_CAP}`, w.params),
+    ]);
+    return { rows: [...open, ...done], total: Number(countRow?.n ?? 0), page, size, sortKey: sort.key, sortDir: sort.dir };
+  }
+  const limitSql = !opts.all ? ` LIMIT ${size} OFFSET ${offset}` : opts.unbounded ? "" : ` LIMIT ${DONE_CAP}`;
   const [countRow, rows] = await Promise.all([
-    one<{ n: number }>(`SELECT count(*)::int AS n FROM tasks t LEFT JOIN users u ON u.id = t.assigned_to LEFT JOIN leads l ON l.id = t.lead_id LEFT JOIN prospects p ON p.id = t.prospect_id ${w.sql}`, w.params),
-    q<TaskRow>(`${SELECT} ${w.sql} ORDER BY ${orderSql}${opts.all ? "" : ` LIMIT ${size} OFFSET ${offset}`}`, w.params),
+    one<{ n: number }>(countSql, w.params),
+    q<TaskRow>(`${SELECT} ${w.sql} ORDER BY ${orderSql}${limitSql}`, w.params),
   ]);
   return { rows, total: Number(countRow?.n ?? 0), page, size, sortKey: sort.key, sortDir: sort.dir };
 }
 
 export const getTask = (id: number) => one<TaskRow>(`${SELECT} WHERE t.id = $1`, [id]);
 export const listTaskComments = (taskId: number) => q<TaskComment>("SELECT tc.*, u.name AS user_name FROM task_comments tc LEFT JOIN users u ON u.id = tc.user_id WHERE tc.task_id = $1 ORDER BY tc.created_at", [taskId]);
-export const leadOptions = (assignedTo?: number) => q<{ id: number; name: string; phone: string }>(`SELECT id, name, phone FROM leads ${assignedTo ? "WHERE assigned_to = $1 OR created_by = $1" : ""} ORDER BY name`, assignedTo ? [assignedTo] : []);
-export const prospectOptions = (assignedTo?: number) => q<{ id: number; name: string; phone: string }>(`SELECT id, name, phone FROM prospects ${assignedTo ? "WHERE assigned_to = $1 OR added_by = $1" : ""} ORDER BY name`, assignedTo ? [assignedTo] : []);
+const OPTION_CAP = 40;
+export async function leadOptions(assignedTo?: number, includeId?: number | null) {
+  const params: unknown[] = [];
+  const mine = assignedTo ? `(assigned_to = $1 OR created_by = $1)` : "";
+  if (assignedTo) params.push(assignedTo);
+  const where = mine ? `WHERE ${mine}` : "";
+  const rows = await q<{ id: number; name: string; phone: string }>(`SELECT id, name, phone FROM leads ${where} ORDER BY created_at DESC LIMIT ${OPTION_CAP}`, params);
+  if (includeId && !rows.some((r) => r.id === includeId)) {
+    const extra = await q<{ id: number; name: string; phone: string }>(`SELECT id, name, phone FROM leads WHERE id = $1${assignedTo ? " AND (assigned_to = $2 OR created_by = $2)" : ""}`, assignedTo ? [includeId, assignedTo] : [includeId]);
+    rows.unshift(...extra);
+  }
+  return rows.sort((a, b) => a.name.localeCompare(b.name));
+}
+export async function prospectOptions(assignedTo?: number, includeId?: number | null) {
+  const params: unknown[] = [];
+  const mine = assignedTo ? `(assigned_to = $1 OR added_by = $1)` : "";
+  if (assignedTo) params.push(assignedTo);
+  const where = mine ? `WHERE ${mine}` : "";
+  const rows = await q<{ id: number; name: string; phone: string }>(`SELECT id, name, phone FROM prospects ${where} ORDER BY created_at DESC LIMIT ${OPTION_CAP}`, params);
+  if (includeId && !rows.some((r) => r.id === includeId)) {
+    const extra = await q<{ id: number; name: string; phone: string }>(`SELECT id, name, phone FROM prospects WHERE id = $1${assignedTo ? " AND (assigned_to = $2 OR added_by = $2)" : ""}`, assignedTo ? [includeId, assignedTo] : [includeId]);
+    rows.unshift(...extra);
+  }
+  return rows.sort((a, b) => a.name.localeCompare(b.name));
+}
+export async function searchLeadOptions(term: string, assignedTo?: number) {
+  const t = `%${term.trim()}%`;
+  if (assignedTo) return q<{ id: number; name: string; phone: string }>("SELECT id, name, phone FROM leads WHERE (assigned_to = $1 OR created_by = $1) AND (name ILIKE $2 OR phone ILIKE $2) ORDER BY name LIMIT 30", [assignedTo, t]);
+  return q<{ id: number; name: string; phone: string }>("SELECT id, name, phone FROM leads WHERE name ILIKE $1 OR phone ILIKE $1 ORDER BY name LIMIT 30", [t]);
+}
+export async function searchProspectOptions(term: string, assignedTo?: number) {
+  const t = `%${term.trim()}%`;
+  if (assignedTo) return q<{ id: number; name: string; phone: string }>("SELECT id, name, phone FROM prospects WHERE (assigned_to = $1 OR added_by = $1) AND (name ILIKE $2 OR phone ILIKE $2) ORDER BY name LIMIT 30", [assignedTo, t]);
+  return q<{ id: number; name: string; phone: string }>("SELECT id, name, phone FROM prospects WHERE name ILIKE $1 OR phone ILIKE $1 ORDER BY name LIMIT 30", [t]);
+}
 
 /** Every lead and prospect attached to a task: the employee's call sheet. */
 export async function listTaskRecords(taskId: number): Promise<SheetRecord[]> {
@@ -68,9 +121,28 @@ export async function listTaskRecords(taskId: number): Promise<SheetRecord[]> {
   return [...leads, ...prospects];
 }
 
-/** Options for the call-sheet picker on the task form. */
-export const leadPickerOptions = () => q<PickerOption>("SELECT l.id, l.name, l.phone, l.locality, l.status, l.interest, l.assigned_to, u.name AS assignee_name FROM leads l LEFT JOIN users u ON u.id = l.assigned_to ORDER BY l.created_at DESC");
-export const prospectPickerOptions = () => q<PickerOption>("SELECT p.id, p.name, p.phone, p.locality, p.status, p.interest, p.assigned_to, u.name AS assignee_name FROM prospects p LEFT JOIN users u ON u.id = p.assigned_to ORDER BY p.created_at DESC");
+const PICKER_CAP = 80;
+/** Options for the call-sheet picker on the task form. Selected ids are always included so an edit still shows them. */
+export async function leadPickerOptions(includeIds: number[] = []) {
+  const rows = await q<PickerOption>(`SELECT l.id, l.name, l.phone, l.locality, l.status, l.interest, l.assigned_to, u.name AS assignee_name FROM leads l LEFT JOIN users u ON u.id = l.assigned_to ORDER BY l.created_at DESC LIMIT ${PICKER_CAP}`);
+  const missing = includeIds.filter((id) => !rows.some((r) => r.id === id));
+  if (missing.length) rows.push(...await q<PickerOption>("SELECT l.id, l.name, l.phone, l.locality, l.status, l.interest, l.assigned_to, u.name AS assignee_name FROM leads l LEFT JOIN users u ON u.id = l.assigned_to WHERE l.id = ANY($1::int[])", [missing]));
+  return rows;
+}
+export async function prospectPickerOptions(includeIds: number[] = []) {
+  const rows = await q<PickerOption>(`SELECT p.id, p.name, p.phone, p.locality, p.status, p.interest, p.assigned_to, u.name AS assignee_name FROM prospects p LEFT JOIN users u ON u.id = p.assigned_to ORDER BY p.created_at DESC LIMIT ${PICKER_CAP}`);
+  const missing = includeIds.filter((id) => !rows.some((r) => r.id === id));
+  if (missing.length) rows.push(...await q<PickerOption>("SELECT p.id, p.name, p.phone, p.locality, p.status, p.interest, p.assigned_to, u.name AS assignee_name FROM prospects p LEFT JOIN users u ON u.id = p.assigned_to WHERE p.id = ANY($1::int[])", [missing]));
+  return rows;
+}
+export async function searchLeadPicker(term: string) {
+  const t = `%${term.trim()}%`;
+  return q<PickerOption>("SELECT l.id, l.name, l.phone, l.locality, l.status, l.interest, l.assigned_to, u.name AS assignee_name FROM leads l LEFT JOIN users u ON u.id = l.assigned_to WHERE l.name ILIKE $1 OR l.phone ILIKE $1 ORDER BY l.name LIMIT 40", [t]);
+}
+export async function searchProspectPicker(term: string) {
+  const t = `%${term.trim()}%`;
+  return q<PickerOption>("SELECT p.id, p.name, p.phone, p.locality, p.status, p.interest, p.assigned_to, u.name AS assignee_name FROM prospects p LEFT JOIN users u ON u.id = p.assigned_to WHERE p.name ILIKE $1 OR p.phone ILIKE $1 ORDER BY p.name LIMIT 40", [t]);
+}
 
 /** Replace the records attached to a task. */
 export async function setTaskRecords(taskId: number, leadIds: number[], prospectIds: number[]) {

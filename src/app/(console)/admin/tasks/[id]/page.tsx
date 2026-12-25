@@ -15,9 +15,14 @@ import { addTaskComment, deleteTask, setTaskStatus, updateTask } from "../action
 export default async function TaskDetailPage({ params }: { params: Promise<{ id: string }> }) {
   await requireUser("admin");
   const id = Number((await params).id);
-  const task = id ? await getTask(id) : null;
+  const [task, employees, leadRows, prospectRows, comments, records] = await Promise.all([id ? getTask(id) : Promise.resolve(null), listEmployees(false), leadPickerOptions(), prospectPickerOptions(), id ? listTaskComments(id) : Promise.resolve([]), id ? listTaskRecords(id) : Promise.resolve([])]);
   if (!task) notFound();
-  const [employees, leads, prospects, comments, records] = await Promise.all([listEmployees(false), leadPickerOptions(), prospectPickerOptions(), listTaskComments(id), listTaskRecords(id)]);
+  const leads = [...leadRows];
+  const prospects = [...prospectRows];
+  for (const r of records) {
+    if (r.kind === "lead" && !leads.some((l) => l.id === r.id)) leads.push({ id: r.id, name: r.name, phone: r.phone, locality: r.locality, status: r.status, interest: r.interest, assigned_to: null, assignee_name: r.assignee_name });
+    if (r.kind === "prospect" && !prospects.some((p) => p.id === r.id)) prospects.push({ id: r.id, name: r.name, phone: r.phone, locality: r.locality, status: r.status, interest: r.interest, assigned_to: null, assignee_name: r.assignee_name });
+  }
   const update = updateTask.bind(null, id);
   const due = task.due_date ? (typeof task.due_date === "string" ? task.due_date.slice(0, 10) : task.due_date.toISOString().slice(0, 10)) : "";
   return (

@@ -50,8 +50,11 @@ async function sendCode(fd: FormData): Promise<AdminOtpState> {
     return held("Too many sign-in tries. Wait a few minutes and try again.");
   }
 
-  const row = await one<{ id: number; name: string; email: string; role: string; status: string }>(
-    "SELECT id, name, email, role, status FROM users WHERE lower(email) = $1",
+  const row = await one<{ id: number; name: string; email: string; role: string; status: string; recent: number; hour: number }>(
+    `SELECT u.id, u.name, u.email, u.role, u.status,
+       (SELECT count(*) FILTER (WHERE c.created_at > now() - interval '30 seconds')::int FROM admin_login_codes c WHERE c.user_id = u.id AND c.created_at > now() - interval '1 hour') AS recent,
+       (SELECT count(*)::int FROM admin_login_codes c WHERE c.user_id = u.id AND c.created_at > now() - interval '1 hour') AS hour
+     FROM users u WHERE lower(u.email) = $1`,
     [email],
   );
   const staff = row?.status === "active" ? row : null;
@@ -61,13 +64,8 @@ async function sendCode(fd: FormData): Promise<AdminOtpState> {
     return noticeFor(email);
   }
 
-  const recent = await one<{ recent: number; hour: number }>(
-    `SELECT count(*) FILTER (WHERE created_at > now() - interval '30 seconds')::int AS recent, count(*)::int AS hour
-     FROM admin_login_codes WHERE user_id = $1 AND created_at > now() - interval '1 hour'`,
-    [staff.id],
-  );
   // Still inside the cooldown or the hourly cap: say the same thing, and leave the previous code in place.
-  if (recent && (recent.recent > 0 || recent.hour >= HOURLY_CAP)) return noticeFor(email);
+  if (staff.recent > 0 || staff.hour >= HOURLY_CAP) return noticeFor(email);
 
   if (!mailConfigured()) {
     await audit(staff.id, "otp_failed", "user", staff.id, { reason: "mail not connected" });
@@ -75,9 +73,9 @@ async function sendCode(fd: FormData): Promise<AdminOtpState> {
   }
 
   const code = randomPin();
-  await q("UPDATE admin_login_codes SET used_at = now() WHERE user_id = $1 AND used_at IS NULL", [staff.id]);
   const inserted = await one<{ id: number }>(
-    "INSERT INTO admin_login_codes (user_id, code_hash, expires_at) VALUES ($1, $2, now() + make_interval(mins => $3)) RETURNING id",
+    `WITH burned AS (UPDATE admin_login_codes SET used_at = now() WHERE user_id = $1 AND used_at IS NULL)
+     INSERT INTO admin_login_codes (user_id, code_hash, expires_at) VALUES ($1, $2, now() + make_interval(mins => $3)) RETURNING id`,
     [staff.id, hashPassword(code), CODE_MINUTES],
   );
   const res = await sendMail(adminSignInEmail({ name: staff.name, email: staff.email, code, minutes: CODE_MINUTES }));
@@ -105,8 +103,8 @@ async function verifyCode(fd: FormData): Promise<AdminOtpState> {
     return wrong("Too many tries. Wait a few minutes and request a new code.");
   }
 
-  const row = await one<{ id: number; user_id: number; code_hash: string; role: string }>(
-    `SELECT c.id, c.user_id, c.code_hash, u.role FROM admin_login_codes c
+  const row = await one<{ id: number; user_id: number; code_hash: string; role: string; status: string }>(
+    `SELECT c.id, c.user_id, c.code_hash, u.role, u.status FROM admin_login_codes c
      JOIN users u ON u.id = c.user_id
      WHERE lower(u.email) = $1 AND u.status = 'active'
        AND c.used_at IS NULL AND c.expires_at > now()
@@ -132,20 +130,18 @@ async function verifyCode(fd: FormData): Promise<AdminOtpState> {
     return wrong();
   }
 
-  // Re-read the account and open their own console. An email code does not force a PIN change.
-  const account = await one<{ id: number; role: string; status: string }>(
-    "SELECT id, role, status FROM users WHERE id = $1",
-    [row.user_id],
-  );
-  if (!account || account.status !== "active") {
+  // The lookup already joined an active account. An email code does not force a PIN change.
+  if (row.status !== "active") {
     await q("UPDATE admin_login_codes SET used_at = now() WHERE id = $1", [row.id]);
-    if (account) await audit(account.id, "otp_failed", "user", account.id, { reason: "inactive" });
+    await audit(row.user_id, "otp_failed", "user", row.user_id, { reason: "inactive" });
     return wrong();
   }
 
-  await q("UPDATE admin_login_codes SET used_at = now() WHERE user_id = $1 AND used_at IS NULL", [account.id]);
-  await startSession(account.id, "otp");
-  await audit(account.id, "otp_verified", "user", account.id, { role: account.role });
-  await audit(account.id, "login", "user", account.id, { method: "otp" });
-  redirect(homeFor(account.role));
+  await q("UPDATE admin_login_codes SET used_at = now() WHERE user_id = $1 AND used_at IS NULL", [row.user_id]);
+  await startSession(row.user_id, "otp");
+  await Promise.all([
+    audit(row.user_id, "otp_verified", "user", row.user_id, { role: row.role }),
+    audit(row.user_id, "login", "user", row.user_id, { method: "otp" }),
+  ]);
+  redirect(homeFor(row.role));
 }

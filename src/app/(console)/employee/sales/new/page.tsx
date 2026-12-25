@@ -9,7 +9,7 @@ import { employeeCreateSale } from "../actions";
 export default async function NewMySalePage({ searchParams }: { searchParams: Promise<{ lead?: string; prospect?: string }> }) {
   const user = await requireUser("employee");
   const sp = await searchParams;
-  const [ownLeads, ownProspects, properties] = await Promise.all([leadOptions(user.id), prospectOptions(user.id), salePropertyOptions()]);
+  const [ownLeads, ownProspects, properties] = await Promise.all([leadOptions(user.id, sp.lead ? Number(sp.lead) : null), prospectOptions(user.id, sp.prospect ? Number(sp.prospect) : null), salePropertyOptions()]);
   // Numbers stay masked here, as in the lists: this page must not work as an export of the person's whole book.
   const masked = <T extends { phone: string }>(rows: T[]) => rows.map((r) => ({ ...r, phone: maskPhone(r.phone) }));
   const [leads, prospects] = [masked(ownLeads), masked(ownProspects)];

@@ -7,7 +7,7 @@ import { priorityLabel } from "@/lib/console";
 export async function GET(req: Request) {
   const auth = await requireExporter(req); if (auth instanceof Response) return auth;
   const sp = Object.fromEntries(new URL(req.url).searchParams.entries());
-  const { rows } = await listTasks(sp, { all: true });
+  const { rows } = await listTasks(sp, { all: true, unbounded: true });
   const csv = toCsv<TaskRow & Record<string, unknown>>(rows as (TaskRow & Record<string, unknown>)[], [
     { key: "id", label: "ID" },
     { key: "title", label: "Title" },

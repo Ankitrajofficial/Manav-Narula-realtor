@@ -14,7 +14,7 @@ export default async function EditSalePage({ params }: { params: Promise<{ id: s
   const id = Number((await params).id);
   const sale = id ? await getSale(id) : null;
   if (!sale) notFound();
-  const [employees, leads, prospects, properties] = await Promise.all([listEmployees(false), leadOptions(), prospectOptions(), salePropertyOptions()]);
+  const [employees, leads, prospects, properties] = await Promise.all([listEmployees(false), leadOptions(undefined, sale.lead_id), prospectOptions(undefined, sale.prospect_id), salePropertyOptions()]);
   const saleDate = typeof sale.sale_date === "string" ? sale.sale_date.slice(0, 10) : sale.sale_date.toISOString().slice(0, 10);
   return (
     <div className="max-w-3xl">

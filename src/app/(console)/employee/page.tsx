@@ -4,7 +4,7 @@ import Icon from "@/components/Icon";
 import { requireUser } from "@/lib/auth";
 import { formatDateTime, formatShortDate } from "@/lib/format";
 import { employeeStats, tasksDueThisWeek, todaysFollowUps } from "@/lib/queries/dashboard";
-import { autoAssignConfig, myBatch, runAutoAssignFromPage } from "@/lib/auto-assign";
+import { autoAssignConfig, ensureBatchOnHome, myBatch } from "@/lib/auto-assign";
 import ToggleForm from "@/components/console/ToggleForm";
 import { one } from "@/lib/db";
 import { setMyAutoAssign } from "./auto-assign-actions";
@@ -21,7 +21,7 @@ function Count({ label, value, href, urgent }: { label: string; value: number; h
 export default async function EmployeeDashboard() {
   const user = await requireUser("employee");
   // Opening the console is also when a newly signed-in person picks up their first batch.
-  await runAutoAssignFromPage();
+  await ensureBatchOnHome(user.id);
   const [stats, followUps, tasks, batch, cfg, me] = await Promise.all([employeeStats(user.id), todaysFollowUps(user.id), tasksDueThisWeek(user.id), myBatch(user.id), autoAssignConfig(), one<{ auto_assign: boolean }>("SELECT auto_assign FROM users WHERE id = $1", [user.id])]);
   const autoOn = !!me?.auto_assign;
   const daily = cfg.schedule === "daily_9am";

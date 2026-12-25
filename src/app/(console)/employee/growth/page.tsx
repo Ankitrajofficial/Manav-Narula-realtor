@@ -9,6 +9,7 @@ export const metadata = { title: "My Stars" };
 export default async function MyGrowthPage() {
   const user = await requireUser("employee");
   await runAutoAssignFromPage();
+
   const [g, awards, batch, certificates] = await Promise.all([getGrowth(user.id), listStarAwards(user.id), myBatch(user.id), listCertificates(user.id)]);
   if (!g) return null;
   return (

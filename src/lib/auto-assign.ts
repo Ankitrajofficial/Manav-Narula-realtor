@@ -2,6 +2,7 @@ import "server-only";
 import { one, q } from "@/lib/db";
 import { addDays, todayIST } from "@/lib/dates";
 import { getSetting } from "@/lib/queries/common";
+import { afterWork } from "./after-work";
 import { notify } from "./notify";
 
 /**
@@ -38,15 +39,14 @@ async function claimLeads(userId: number, batchId: number, n: number): Promise<n
 }
 
 async function logAssigned(leadIds: number[], person: Person, batchId: number) {
-  for (const id of leadIds) {
-    await q("INSERT INTO lead_activities (lead_id, type, body) VALUES ($1, 'assign', $2)", [id, `Auto-assigned to ${person.name} (batch #${batchId})`]);
-    await q("UPDATE leads SET last_activity_at = now() WHERE id = $1", [id]);
-  }
+  if (!leadIds.length) return;
+  await q("INSERT INTO lead_activities (lead_id, type, body) SELECT x, 'assign', $2 FROM unnest($1::int[]) AS x", [leadIds, `Auto-assigned to ${person.name} (batch #${batchId})`]);
+  await q("UPDATE leads SET last_activity_at = now() WHERE id = ANY($1::int[])", [leadIds]);
 }
 
 async function linkToTask(taskId: number | null, leadIds: number[]) {
-  if (!taskId) return;
-  for (const id of leadIds) await q("INSERT INTO task_records (task_id, lead_id) SELECT $1, $2 WHERE NOT EXISTS (SELECT 1 FROM task_records WHERE task_id = $1 AND lead_id = $2)", [taskId, id]);
+  if (!taskId || !leadIds.length) return;
+  await q("INSERT INTO task_records (task_id, lead_id) SELECT $1, x FROM unnest($2::int[]) AS x WHERE NOT EXISTS (SELECT 1 FROM task_records WHERE task_id = $1 AND lead_id = x)", [taskId, leadIds]);
   await q("UPDATE tasks SET lead_id = COALESCE(lead_id, $2), updated_at = now() WHERE id = $1", [taskId, leadIds[0] ?? null]);
 }
 
@@ -174,8 +174,10 @@ export const batchOverview = () => q<BatchStatus>(
 
 export interface MyBatch { batch_id: number; task_id: number | null; created_at: Date; leads: { id: number; name: string; phone: string; status: string }[]; completed: number }
 export async function myBatch(userId: number): Promise<MyBatch | null> {
-  const b = await one<{ id: number; task_id: number | null; created_at: Date }>("SELECT id, task_id, created_at FROM lead_batches WHERE user_id = $1 AND completed_at IS NULL", [userId]);
-  const done = await one<{ n: number }>("SELECT count(*)::int AS n FROM lead_batches WHERE user_id = $1 AND completed_at IS NOT NULL", [userId]);
+  const [b, done] = await Promise.all([
+    one<{ id: number; task_id: number | null; created_at: Date }>("SELECT id, task_id, created_at FROM lead_batches WHERE user_id = $1 AND completed_at IS NULL", [userId]),
+    one<{ n: number }>("SELECT count(*)::int AS n FROM lead_batches WHERE user_id = $1 AND completed_at IS NOT NULL", [userId]),
+  ]);
   if (!b) return null;
   const leads = await q<{ id: number; name: string; phone: string; status: string }>("SELECT id, name, phone, status FROM leads WHERE batch_id = $1 AND assigned_to = $2 ORDER BY status = 'New' DESC, created_at", [b.id, userId]);
   return { batch_id: b.id, task_id: b.task_id, created_at: b.created_at, leads, completed: Number(done?.n ?? 0) };
@@ -224,9 +226,28 @@ export function startDailyAutoAssign() {
 }
 
 let lastFromPage = 0;
+const pageDue = () => {
+  if (Date.now() - lastFromPage < 60_000) return false;
+  lastFromPage = Date.now();
+  return true;
+};
+
 /** For pages: opening one can pick up a batch, but refreshing does not repeat the whole pass. Lead changes and the 9 AM run are not limited. */
 export async function runAutoAssignFromPage() {
-  if (Date.now() - lastFromPage < 60_000) return;
-  lastFromPage = Date.now();
+  if (!pageDue()) return;
+  afterWork("auto-assign", () => runAutoAssign());
+}
+
+/**
+ * Employee home: if this person has no open batch, wait so the first visit still shows newly assigned leads.
+ * When a batch is already open, the pass runs after the response so the dashboard is not blocked.
+ */
+export async function ensureBatchOnHome(userId: number) {
+  const open = await one<{ id: number }>("SELECT id FROM lead_batches WHERE user_id = $1 AND completed_at IS NULL", [userId]);
+  if (open) {
+    await runAutoAssignFromPage();
+    return;
+  }
+  if (!pageDue()) return;
   await runAutoAssign();
 }

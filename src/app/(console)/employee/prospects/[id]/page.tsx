@@ -8,13 +8,12 @@ export default async function ProspectDetailPage({ params }: { params: Promise<{
   const user = await requireUser("employee");
   const id = Number((await params).id);
   if (!Number.isInteger(id)) notFound();
-  const record = await getProspect(id, { userId: user.id });
+  const [record, activities] = await Promise.all([getProspect(id, { userId: user.id }), prospectActivities(id)]);
   if (!record) {
     // Prospects were merged into leads: old links and notifications open the lead instead.
     const merged = await one<{ id: number }>("SELECT id FROM leads WHERE merged_from_prospect_id = $1", [id]);
     if (merged) redirect(`/employee/leads/${merged.id}`);
     notFound();
   }
-  const activities = await prospectActivities(id);
   return <SimpleRecordProfile kind="prospect" record={record} activities={activities} />;
 }
