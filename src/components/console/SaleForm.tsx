@@ -2,6 +2,7 @@
 import { useActionState } from "react";
 import { Field, FormError, Input, Select, SubmitButton, Textarea } from "./Form";
 import DocumentPicker from "./DocumentPicker";
+import SaleRecordSelect from "./SaleRecordSelect";
 import type { SaleFormState } from "@/lib/queries/sales";
 
 export interface SaleFormValues { sale_date?: string; lead_id?: number | null; prospect_id?: number | null; property_id?: number | null; property_title?: string | null; client_name?: string | null; deal_value?: number | string; commission?: number | string; employee_id?: number | null; notes?: string | null; document_url?: string | null }
@@ -24,17 +25,11 @@ export default function SaleForm({ action, values = {}, leads, prospects, proper
             </Field>
           )}
           <Field label="Lead" htmlFor="lead_id" error={e.lead_id} hint="Pick the lead this sale came from">
-            <Select id="lead_id" name="lead_id" defaultValue={values.lead_id ?? ""}>
-              <option value="">None</option>
-              {leads.map((l) => <option key={l.id} value={l.id}>{l.name}{l.phone ? ` · ${l.phone}` : ""}</option>)}
-            </Select>
+            <SaleRecordSelect id="lead_id" name="lead_id" kind="lead" options={leads} defaultValue={values.lead_id} emptyLabel="None" />
           </Field>
           {(prospects.length > 0 || values.prospect_id) && (
           <Field label="Prospect" htmlFor="prospect_id" hint="Only for an old prospect">
-            <Select id="prospect_id" name="prospect_id" defaultValue={values.prospect_id ?? ""}>
-              <option value="">None</option>
-              {prospects.map((l) => <option key={l.id} value={l.id}>{l.name}{l.phone ? ` · ${l.phone}` : ""}</option>)}
-            </Select>
+            <SaleRecordSelect id="prospect_id" name="prospect_id" kind="prospect" options={prospects} defaultValue={values.prospect_id} emptyLabel="None" />
           </Field>
           )}
           <Field label="Client name" htmlFor="client_name" error={e.client_name} hint="Filled from the lead or prospect when left blank" className="md:col-span-2"><Input id="client_name" name="client_name" defaultValue={values.client_name ?? ""} error={e.client_name} /></Field>

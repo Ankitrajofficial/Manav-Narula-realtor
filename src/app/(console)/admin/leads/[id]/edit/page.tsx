@@ -9,9 +9,8 @@ import { saveLeadAction } from "@/app/(console)/records/actions";
 export default async function EditLeadPage({ params }: { params: Promise<{ id: string }> }) {
   await requireUser("admin");
   const id = Number((await params).id);
-  const record = await getLead(id);
+  const [record, localities, sources, tags, employees, properties, projects] = await Promise.all([getLead(id), listLocalities(), listSources(), listTags(), listEmployees(), propertyOptions(), projectOptions()]);
   if (!record) notFound();
-  const [localities, sources, tags, employees, properties, projects] = await Promise.all([listLocalities(), listSources(), listTags(), listEmployees(), propertyOptions(), projectOptions()]);
   return (
     <>
       <PageHeader title={`Edit ${record.name}`} />

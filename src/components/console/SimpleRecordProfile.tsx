@@ -1,4 +1,6 @@
+"use client";
 import Link from "next/link";
+import { useRef, useState } from "react";
 import Icon from "@/components/Icon";
 import Pill from "./Pill";
 import { inputCls } from "./form-classes";
@@ -7,7 +9,6 @@ import { todayIST } from "@/lib/dates";
 import { formatDateTime, relativeTime } from "@/lib/format";
 import type { LeadRow, ActivityRow } from "@/lib/queries/leads";
 import type { ProspectRow } from "@/lib/queries/prospects";
-import { addNoteAction, logCallAction, scheduleFollowUpAction, setStatusAction } from "@/app/(console)/records/actions";
 
 type Kind = "lead" | "prospect";
 const BASE = "/employee";
@@ -29,17 +30,55 @@ function Detail({ label, children }: { label: string; children: React.ReactNode 
   return <div><dt className="text-xs text-muted">{label}</dt><dd>{children}</dd></div>;
 }
 
+type TouchResult = { ok: boolean; error?: string; toast?: string; status?: string; next_follow_up_at?: string | null; activity?: ActivityRow };
+
 /** The employee's view of one lead or prospect: who it is, call them, set the status, write a note, set a follow-up. */
-export default function SimpleRecordProfile({ kind, record: r, activities }: { kind: Kind; record: LeadRow | ProspectRow; activities: ActivityRow[] }) {
+export default function SimpleRecordProfile({ kind, record: initial, activities: initialActivities }: { kind: Kind; record: LeadRow | ProspectRow; activities: ActivityRow[] }) {
+  const [r, setR] = useState(initial);
+  const [activities, setActivities] = useState(initialActivities);
+  const [toast, setToast] = useState<{ text: string; kind: "ok" | "error" } | null>(null);
+  const hideToast = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lead = kind === "lead" ? (r as LeadRow) : null;
   const prospect = kind === "prospect" ? (r as ProspectRow) : null;
   const summary = [r.interest, r.locality, r.budget].filter(Boolean).join(" · ");
   const late = r.next_follow_up_at && new Date(r.next_follow_up_at) < new Date();
-  const hidden = <><input type="hidden" name="kind" value={kind} /><input type="hidden" name="id" value={r.id} /></>;
   const card = "rounded-brand border border-line bg-white p-4 md:p-5";
   const heading = "mb-2 text-sm font-medium";
+
+  const show = (text: string, kind: "ok" | "error") => {
+    setToast({ text, kind });
+    if (hideToast.current) clearTimeout(hideToast.current);
+    hideToast.current = setTimeout(() => setToast(null), 5000);
+  };
+
+  const touch = async (payload: Record<string, string>, optimistic: () => void, revert: () => void) => {
+    optimistic();
+    try {
+      const res = await fetch("/api/records/touch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind, id: String(r.id), ...payload }) });
+      const j = (await res.json()) as TouchResult;
+      if (!j.ok) { revert(); show(j.error ?? "Could not save", "error"); return false; }
+      if (j.status || j.next_follow_up_at !== undefined) setR((cur) => ({ ...cur, status: j.status ?? cur.status, next_follow_up_at: j.next_follow_up_at !== undefined ? (j.next_follow_up_at ? new Date(j.next_follow_up_at) : null) : cur.next_follow_up_at }));
+      if (j.activity) setActivities((cur) => [j.activity!, ...cur.filter((a) => a.id !== j.activity!.id && a.id > 0)]);
+      if (j.toast) show(j.toast, "ok");
+      return true;
+    } catch {
+      revert();
+      show("Could not save", "error");
+      return false;
+    }
+  };
+
   return (
     <div className="max-w-2xl space-y-4">
+      {toast && (
+        <div role="status" className={`fixed left-1/2 top-4 z-[80] flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2 rounded-brand border bg-white px-4 py-3 text-sm shadow-lg ${toast.kind === "ok" ? "border-accent text-ink" : "border-red-600 text-red-700"}`}>
+          <Icon name={toast.kind === "ok" ? "check" : "info"} size={16} className={toast.kind === "ok" ? "text-accent" : "text-red-600"} />
+          {toast.text}
+          <button type="button" onClick={() => { if (hideToast.current) clearTimeout(hideToast.current); setToast(null); }} aria-label="Dismiss" className="-my-1 -mr-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted hover:bg-line hover:text-ink">
+            <Icon name="x" size={16} />
+          </button>
+        </div>
+      )}
       <Link href={`${BASE}/${kind}s`} className="inline-block text-sm text-muted hover:text-ink">← Back to {kind === "lead" ? "leads" : "old prospects"}</Link>
 
       <section className={card}>
@@ -57,20 +96,21 @@ export default function SimpleRecordProfile({ kind, record: r, activities }: { k
           <a href={`tel:${r.phone}`} className="flex min-h-12 items-center justify-center gap-2 rounded-brand bg-accent text-sm font-medium text-white hover:bg-accent-ink"><Icon name="phone" size={18} />Call</a>
           <a href={`https://wa.me/${r.phone.replace(/\D/g, "")}`} target="_blank" rel="noopener" className="flex min-h-12 items-center justify-center gap-2 rounded-brand border border-ink text-sm font-medium hover:bg-ink hover:text-white"><Icon name="whatsapp" size={18} />WhatsApp</a>
         </div>
-        <form action={logCallAction} className="mt-2 flex flex-wrap items-center gap-x-1 text-sm text-muted">
-          {hidden}
+        <form className="mt-2 flex flex-wrap items-center gap-x-1 text-sm text-muted" onSubmit={(e) => e.preventDefault()}>
           <span>Mark as done:</span>
-          <button type="submit" name="channel" value="call" className="min-h-10 px-2 text-accent-ink hover:underline">I called</button>
-          <button type="submit" name="channel" value="whatsapp" className="min-h-10 px-2 text-accent-ink hover:underline">I messaged</button>
+          <button type="button" onClick={() => touch({ op: "call", channel: "call" }, () => undefined, () => undefined)} className="min-h-10 px-2 text-accent-ink hover:underline">I called</button>
+          <button type="button" onClick={() => touch({ op: "call", channel: "whatsapp" }, () => undefined, () => undefined)} className="min-h-10 px-2 text-accent-ink hover:underline">I messaged</button>
         </form>
       </section>
 
-      <form action={setStatusAction} className={card}>
-        {hidden}
+      <form className={card} onSubmit={(e) => e.preventDefault()}>
         <h2 style={{ fontFamily: "var(--font-body)" }} className={heading}>Status</h2>
         <div className="flex flex-wrap gap-2">
           {LEAD_STATUSES.map((s) => (
-            <button key={s} type="submit" name="status" value={s} aria-pressed={r.status === s} className={`min-h-11 rounded-brand border px-4 text-sm ${r.status === s ? "border-accent bg-accent text-white" : "border-line bg-white hover:border-ink"}`}>{s}</button>
+            <button key={s} type="button" aria-pressed={r.status === s} onClick={() => {
+              const prev = r.status;
+              touch({ op: "status", status: s }, () => setR((cur) => ({ ...cur, status: s })), () => setR((cur) => ({ ...cur, status: prev })));
+            }} className={`min-h-11 rounded-brand border px-4 text-sm ${r.status === s ? "border-accent bg-accent text-white" : "border-line bg-white hover:border-ink"}`}>{s}</button>
           ))}
         </div>
         {r.status === "Closed won" && (
@@ -78,15 +118,27 @@ export default function SimpleRecordProfile({ kind, record: r, activities }: { k
         )}
       </form>
 
-      <form action={addNoteAction} className={card}>
-        {hidden}
+      <form className={card} onSubmit={(e) => {
+        e.preventDefault();
+        const fd = new FormData(e.currentTarget);
+        const body = String(fd.get("body") ?? "").trim();
+        const form = e.currentTarget;
+        touch({ op: "note", body }, () => undefined, () => undefined).then((ok) => { if (ok) form.reset(); });
+      }}>
         <label htmlFor="note-body" className={`block ${heading}`}>Add a note</label>
         <textarea id="note-body" name="body" rows={2} required className={inputCls} placeholder="What did they say? What do they need next?" />
         <button type="submit" className="mt-2 min-h-11 w-full rounded-brand border border-ink text-sm font-medium hover:bg-ink hover:text-white">Save note</button>
       </form>
 
-      <form action={scheduleFollowUpAction} className={card}>
-        {hidden}
+      <form className={card} onSubmit={(e) => {
+        e.preventDefault();
+        const fd = new FormData(e.currentTarget);
+        const date = String(fd.get("date") ?? "");
+        const time = String(fd.get("time") ?? "10:00");
+        const prevStatus = r.status;
+        const prevFollow = r.next_follow_up_at;
+        touch({ op: "follow_up", date, time }, () => setR((cur) => ({ ...cur, status: cur.status === "New" ? "Follow up" : cur.status, next_follow_up_at: new Date(`${date}T${time}:00+05:30`) })), () => setR((cur) => ({ ...cur, status: prevStatus, next_follow_up_at: prevFollow })));
+      }}>
         <h2 style={{ fontFamily: "var(--font-body)" }} className={heading}>Next follow-up</h2>
         <div className="grid grid-cols-2 gap-2">
           <input type="date" name="date" min={todayIST()} required className={inputCls} aria-label="Follow-up date" />

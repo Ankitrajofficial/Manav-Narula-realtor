@@ -4,33 +4,38 @@ import { one, q } from "@/lib/db";
 /** Everything the admin's employee profile shows about one person. */
 
 const OPEN = "status NOT IN ('Closed won','Closed lost')";
-const num = async (sql: string, params: unknown[]) => Number((await one<{ n: number | string }>(sql, params))?.n ?? 0);
 
 export async function profileStats(userId: number) {
-  const p = [userId];
-  const [openLeads, openProspects, hot, followUpsDue, openTasks, overdueTasks, doneTasks30, won, lost, activities30] = await Promise.all([
-    num(`SELECT count(*)::int AS n FROM leads WHERE assigned_to = $1 AND ${OPEN}`, p),
-    num(`SELECT count(*)::int AS n FROM prospects WHERE assigned_to = $1 AND ${OPEN}`, p),
-    num("SELECT (SELECT count(*) FROM leads WHERE assigned_to = $1 AND status = 'Hot lead') + (SELECT count(*) FROM prospects WHERE assigned_to = $1 AND status = 'Hot lead') AS n", p),
-    num(`SELECT (SELECT count(*) FROM leads WHERE assigned_to = $1 AND ${OPEN} AND next_follow_up_at < date_trunc('day', now()) + interval '1 day') + (SELECT count(*) FROM prospects WHERE assigned_to = $1 AND ${OPEN} AND next_follow_up_at < date_trunc('day', now()) + interval '1 day') AS n`, p),
-    num("SELECT count(*)::int AS n FROM tasks WHERE assigned_to = $1 AND status <> 'Done'", p),
-    num("SELECT count(*)::int AS n FROM tasks WHERE assigned_to = $1 AND status <> 'Done' AND due_date < current_date", p),
-    num("SELECT count(*)::int AS n FROM tasks WHERE assigned_to = $1 AND status = 'Done' AND updated_at >= now() - interval '30 days'", p),
-    num("SELECT count(*)::int AS n FROM leads WHERE assigned_to = $1 AND status = 'Closed won'", p),
-    num("SELECT count(*)::int AS n FROM leads WHERE assigned_to = $1 AND status = 'Closed lost'", p),
-    num("SELECT count(*)::int AS n FROM lead_activities WHERE user_id = $1 AND created_at >= now() - interval '30 days'", p),
-  ]);
-  const sales = await one<{ n: number; value: string | number; commission: string | number; month_value: string | number; month_n: number }>(
-    `SELECT count(*)::int AS n, COALESCE(sum(deal_value),0) AS value, COALESCE(sum(commission),0) AS commission,
-       COALESCE(sum(deal_value) FILTER (WHERE sale_date >= date_trunc('month', now())::date),0) AS month_value,
-       count(*) FILTER (WHERE sale_date >= date_trunc('month', now())::date)::int AS month_n
-     FROM sales WHERE employee_id = $1 AND status = 'Approved'`, p);
-  const pending = await num("SELECT count(*)::int AS n FROM sales WHERE employee_id = $1 AND status <> 'Approved'", p);
-  const closed = won + lost;
+  const row = await one<{
+    open_leads: number; open_prospects: number; hot: number; follow_ups_due: number; open_tasks: number; overdue_tasks: number;
+    done_tasks_30: number; won: number; lost: number; activities_30: number; pending_sales: number;
+    sales_n: number; sales_value: string | number; sales_commission: string | number; month_value: string | number; month_n: number;
+  }>(`SELECT
+      (SELECT count(*)::int FROM leads WHERE assigned_to = $1 AND ${OPEN}) AS open_leads,
+      (SELECT count(*)::int FROM prospects WHERE assigned_to = $1 AND ${OPEN}) AS open_prospects,
+      ((SELECT count(*) FROM leads WHERE assigned_to = $1 AND status = 'Hot lead') + (SELECT count(*) FROM prospects WHERE assigned_to = $1 AND status = 'Hot lead'))::int AS hot,
+      ((SELECT count(*) FROM leads WHERE assigned_to = $1 AND ${OPEN} AND next_follow_up_at < date_trunc('day', now()) + interval '1 day')
+        + (SELECT count(*) FROM prospects WHERE assigned_to = $1 AND ${OPEN} AND next_follow_up_at < date_trunc('day', now()) + interval '1 day'))::int AS follow_ups_due,
+      (SELECT count(*)::int FROM tasks WHERE assigned_to = $1 AND status <> 'Done') AS open_tasks,
+      (SELECT count(*)::int FROM tasks WHERE assigned_to = $1 AND status <> 'Done' AND due_date < current_date) AS overdue_tasks,
+      (SELECT count(*)::int FROM tasks WHERE assigned_to = $1 AND status = 'Done' AND updated_at >= now() - interval '30 days') AS done_tasks_30,
+      (SELECT count(*)::int FROM leads WHERE assigned_to = $1 AND status = 'Closed won') AS won,
+      (SELECT count(*)::int FROM leads WHERE assigned_to = $1 AND status = 'Closed lost') AS lost,
+      (SELECT count(*)::int FROM lead_activities WHERE user_id = $1 AND created_at >= now() - interval '30 days') AS activities_30,
+      (SELECT count(*)::int FROM sales WHERE employee_id = $1 AND status <> 'Approved') AS pending_sales,
+      (SELECT count(*)::int FROM sales WHERE employee_id = $1 AND status = 'Approved') AS sales_n,
+      (SELECT COALESCE(sum(deal_value),0) FROM sales WHERE employee_id = $1 AND status = 'Approved') AS sales_value,
+      (SELECT COALESCE(sum(commission),0) FROM sales WHERE employee_id = $1 AND status = 'Approved') AS sales_commission,
+      (SELECT COALESCE(sum(deal_value),0) FROM sales WHERE employee_id = $1 AND status = 'Approved' AND sale_date >= date_trunc('month', now())::date) AS month_value,
+      (SELECT count(*)::int FROM sales WHERE employee_id = $1 AND status = 'Approved' AND sale_date >= date_trunc('month', now())::date) AS month_n`,
+    [userId]);
+  const won = Number(row?.won ?? 0); const lost = Number(row?.lost ?? 0); const closed = won + lost;
   return {
-    openLeads, openProspects, hot, followUpsDue, openTasks, overdueTasks, doneTasks30, won, lost, activities30, pendingSales: pending,
+    openLeads: Number(row?.open_leads ?? 0), openProspects: Number(row?.open_prospects ?? 0), hot: Number(row?.hot ?? 0),
+    followUpsDue: Number(row?.follow_ups_due ?? 0), openTasks: Number(row?.open_tasks ?? 0), overdueTasks: Number(row?.overdue_tasks ?? 0),
+    doneTasks30: Number(row?.done_tasks_30 ?? 0), won, lost, activities30: Number(row?.activities_30 ?? 0), pendingSales: Number(row?.pending_sales ?? 0),
     conversion: closed ? Math.round((won / closed) * 100) : null,
-    sales: { count: Number(sales?.n ?? 0), value: Number(sales?.value ?? 0), commission: Number(sales?.commission ?? 0), monthValue: Number(sales?.month_value ?? 0), monthCount: Number(sales?.month_n ?? 0) },
+    sales: { count: Number(row?.sales_n ?? 0), value: Number(row?.sales_value ?? 0), commission: Number(row?.sales_commission ?? 0), monthValue: Number(row?.month_value ?? 0), monthCount: Number(row?.month_n ?? 0) },
   };
 }
 
@@ -54,8 +59,8 @@ export const assignedLeads = (userId: number, limit = 50) =>
 export const assignedProspects = (userId: number, limit = 50) =>
   q<ProfileRecord>(`SELECT id, name, phone, status, locality, interest, next_follow_up_at, updated_at, (next_follow_up_at < now() AND status NOT IN ('Closed won','Closed lost')) AS overdue FROM prospects WHERE assigned_to = $1 ORDER BY (status IN ('Closed won','Closed lost')), next_follow_up_at NULLS LAST, updated_at DESC LIMIT ${Number(limit)}`, [userId]);
 export const countAssigned = async (userId: number) => {
-  const [leads, prospects] = await Promise.all([num("SELECT count(*)::int AS n FROM leads WHERE assigned_to = $1", [userId]), num("SELECT count(*)::int AS n FROM prospects WHERE assigned_to = $1", [userId])]);
-  return { leads, prospects };
+  const row = await one<{ leads: number; prospects: number }>("SELECT (SELECT count(*)::int FROM leads WHERE assigned_to = $1) AS leads, (SELECT count(*)::int FROM prospects WHERE assigned_to = $1) AS prospects", [userId]);
+  return { leads: Number(row?.leads ?? 0), prospects: Number(row?.prospects ?? 0) };
 };
 
 /** Unassigned records the admin can hand to this person straight from the profile. */

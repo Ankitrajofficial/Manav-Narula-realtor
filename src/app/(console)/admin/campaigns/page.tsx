@@ -6,6 +6,7 @@ import FilterBar from "@/components/console/FilterBar";
 import Pill from "@/components/console/Pill";
 import Icon from "@/components/Icon";
 import { requireUser } from "@/lib/auth";
+import { afterWork } from "@/lib/after-work";
 import { listCampaigns, runDueCampaigns, type CampaignRow } from "@/lib/queries/campaigns";
 import { getWhatsAppConfig, isConfigured } from "@/lib/whatsapp";
 import { formatDateTime } from "@/lib/format";
@@ -48,7 +49,8 @@ function CampaignCard({ c }: { c: CampaignRow }) {
 export default async function CampaignsPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const user = await requireUser("admin");
   const sp = await searchParams;
-  await runDueCampaigns(user.id);
+  // Sending WhatsApp used to block this page for the whole batch. Cron and this background pass still deliver due campaigns.
+  afterWork("campaigns", () => runDueCampaigns(user.id));
   const [data, cfg] = await Promise.all([listCampaigns(sp), getWhatsAppConfig()]);
   const connected = isConfigured(cfg);
   const columns: Column<CampaignRow>[] = [

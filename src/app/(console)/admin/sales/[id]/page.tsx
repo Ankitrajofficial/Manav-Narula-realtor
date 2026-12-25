@@ -12,9 +12,8 @@ import { approveSale, deleteSale } from "../actions";
 export default async function SaleDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const me = await requireUser("admin");
   const id = Number((await params).id);
-  const sale = id ? await getSale(id) : null;
+  const [sale, docs] = await Promise.all([id ? getSale(id) : Promise.resolve(null), id ? listSaleDocuments(id) : Promise.resolve([])]);
   if (!sale) notFound();
-  const docs = await listSaleDocuments(id);
   return (
     <>
       <PageHeader title={`${sale.client_name ?? "Sale"} · ${formatINR(sale.deal_value)}`} description={`Closed by ${sale.employee_name ?? "—"}`} actions={

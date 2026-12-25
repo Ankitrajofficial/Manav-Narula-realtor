@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Icon from "@/components/Icon";
 import Pill from "./Pill";
 import { fieldCls } from "./Form";
@@ -18,8 +18,27 @@ export default function RecordPicker({ leads, prospects, initialLeads = [], init
   const [onlyUnassigned, setOnlyUnassigned] = useState(false);
   const [selLeads, setSelLeads] = useState<Set<number>>(new Set(initialLeads));
   const [selProspects, setSelProspects] = useState<Set<number>>(new Set(initialProspects));
+  const [leadRows, setLeadRows] = useState(leads);
+  const [prospectRows, setProspectRows] = useState(prospects);
 
-  const items = tab === "lead" ? leads : prospects;
+  useEffect(() => {
+    const term = q.trim();
+    if (!term) { setLeadRows(leads); setProspectRows(prospects); return; }
+    const t = setTimeout(() => {
+      fetch(`/api/records/options?picker=1&kind=${tab}&q=${encodeURIComponent(term)}`)
+        .then((r) => r.json())
+        .then((j: { rows?: PickerItem[] }) => {
+          if (!j.rows) return;
+          const keep = tab === "lead" ? leads.filter((i) => selLeads.has(i.id)) : prospects.filter((i) => selProspects.has(i.id));
+          const merged = [...keep, ...j.rows.filter((r) => !keep.some((k) => k.id === r.id))];
+          if (tab === "lead") setLeadRows(merged); else setProspectRows(merged);
+        })
+        .catch(() => undefined);
+    }, 200);
+    return () => clearTimeout(t);
+  }, [q, tab, leads, prospects, selLeads, selProspects]);
+
+  const items = tab === "lead" ? leadRows : prospectRows;
   const selected = tab === "lead" ? selLeads : selProspects;
   const setSelected = tab === "lead" ? setSelLeads : setSelProspects;
   const statuses = useMemo(() => Array.from(new Set(items.map((i) => i.status))), [items]);

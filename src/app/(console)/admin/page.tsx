@@ -7,7 +7,7 @@ import Icon from "@/components/Icon";
 import { requireUser } from "@/lib/auth";
 import { formatDateTime, formatPrice, relativeTime } from "@/lib/format";
 import { todayIST } from "@/lib/dates";
-import { adminAttention, adminStats, employeeWorkload, latestLeads, leadsBySource, leadsPerDay, overdueFollowUps } from "@/lib/queries/dashboard";
+import { adminDashboardCounts, employeeWorkload, latestLeads, leadsBySource, leadsPerDay, overdueFollowUps } from "@/lib/queries/dashboard";
 
 const OVERDUE_SHOWN = 5;
 
@@ -26,7 +26,8 @@ function Attention({ count, label, href, action }: { count: number; label: strin
 
 export default async function AdminDashboard() {
   const user = await requireUser("admin");
-  const [stats, attention, perDay, bySource, latest, workload, overdue] = await Promise.all([adminStats(), adminAttention(), leadsPerDay(30), leadsBySource(), latestLeads(6), employeeWorkload(), overdueFollowUps(undefined, OVERDUE_SHOWN)]);
+  const [counts, perDay, bySource, latest, workload, overdue] = await Promise.all([adminDashboardCounts(), leadsPerDay(30), leadsBySource(), latestLeads(6), employeeWorkload(), overdueFollowUps(undefined, OVERDUE_SHOWN)]);
+  const { stats, attention } = counts;
   const hour = Number(new Date().toLocaleString("en-US", { hour: "numeric", hourCycle: "h23", timeZone: "Asia/Kolkata" }));
   const idle = workload.filter((w) => !w.open_leads && !w.open_prospects).length;
   return (

@@ -66,3 +66,24 @@ export interface ActivityRow { id: number; type: string; body: string | null; fr
 export function leadActivities(id: number) {
   return q<ActivityRow>("SELECT a.id, a.type, a.body, a.from_status, a.to_status, a.scheduled_at, a.created_at, u.name AS user_name FROM lead_activities a LEFT JOIN users u ON u.id = a.user_id WHERE a.lead_id = $1 ORDER BY a.created_at DESC, a.id DESC", [id]);
 }
+
+/** Lead row and its history in one round trip, for the employee detail page. */
+export async function getLeadDetail(id: number, scope: Scope = {}): Promise<{ record: LeadRow; activities: ActivityRow[] } | null> {
+  const params: unknown[] = [id];
+  let where = "WHERE l.id = $1";
+  if (scope.userId) { params.push(scope.userId); where += ` AND (l.assigned_to = $2 OR l.created_by = $2)`; }
+  const row = await one<LeadRow & { activities: ActivityRow[] | string | null }>(
+    `${SELECT.replace("FROM leads l", `, COALESCE((
+        SELECT json_agg(json_build_object(
+          'id', a.id, 'type', a.type, 'body', a.body, 'from_status', a.from_status, 'to_status', a.to_status,
+          'scheduled_at', a.scheduled_at, 'created_at', a.created_at, 'user_name', u2.name
+        ) ORDER BY a.created_at DESC, a.id DESC)
+        FROM lead_activities a LEFT JOIN users u2 ON u2.id = a.user_id WHERE a.lead_id = l.id
+      ), '[]'::json) AS activities
+     FROM leads l`)} ${where}`,
+    params,
+  );
+  if (!row) return null;
+  const { activities, ...record } = row;
+  return { record: record as LeadRow, activities: (typeof activities === "string" ? JSON.parse(activities) : activities) ?? [] };
+}

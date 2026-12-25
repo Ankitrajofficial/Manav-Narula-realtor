@@ -12,9 +12,8 @@ import { employeeAddComment, employeeSetTaskStatus } from "../actions";
 export default async function MyTaskPage({ params }: { params: Promise<{ id: string }> }) {
   const user = await requireUser("employee");
   const id = Number((await params).id);
-  const task = id ? await getTask(id) : null;
+  const [task, comments, records] = await Promise.all([id ? getTask(id) : Promise.resolve(null), id ? listTaskComments(id) : Promise.resolve([]), id ? listTaskRecords(id) : Promise.resolve([])]);
   if (!task || task.assigned_to !== user.id) notFound();
-  const [comments, records] = await Promise.all([listTaskComments(id), listTaskRecords(id)]);
   return (
     <div className="max-w-3xl">
       <PageHeader title={task.title} description={`From ${task.creator_name ?? "admin"} · ${formatDateTime(task.created_at)}`} />

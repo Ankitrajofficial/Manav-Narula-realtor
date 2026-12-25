@@ -51,8 +51,10 @@ export async function listCampaigns(sp: Record<string, string | undefined>) {
   const where = conds.length ? `WHERE ${conds.join(" AND ")}` : "";
   const sort = sortOf(sp, SORTS, "created_at");
   const { page, size, offset } = pageOf(sp, 20);
-  const count = await one<{ n: number }>(`SELECT count(*)::int AS n FROM campaigns c ${where}`, params);
-  const rows = await q<CampaignRow>(`SELECT c.*, u.name AS creator_name, p.name AS project_name FROM campaigns c LEFT JOIN users u ON u.id = c.created_by LEFT JOIN projects p ON p.id = c.project_id ${where} ORDER BY ${sort.sql} LIMIT ${size} OFFSET ${offset}`, params);
+  const [count, rows] = await Promise.all([
+    one<{ n: number }>(`SELECT count(*)::int AS n FROM campaigns c ${where}`, params),
+    q<CampaignRow>(`SELECT c.*, u.name AS creator_name, p.name AS project_name FROM campaigns c LEFT JOIN users u ON u.id = c.created_by LEFT JOIN projects p ON p.id = c.project_id ${where} ORDER BY ${sort.sql} LIMIT ${size} OFFSET ${offset}`, params),
+  ]);
   return { rows, total: Number(count?.n ?? 0), page, size, sortKey: sort.key, sortDir: sort.dir };
 }
 
@@ -179,7 +181,10 @@ export async function runCampaign(id: number, userId: number | null, batch = 40)
     await q("UPDATE campaigns SET status = 'Sending', started_at = COALESCE(started_at, now()), updated_at = now() WHERE id = $1", [id]);
     await queueCampaign(c, business.phone ?? "");
   }
-  const remainingNow = async () => Number((await one<{ n: number }>("SELECT count(*)::int AS n FROM campaign_messages WHERE campaign_id = $1 AND status = 'Queued'", [id]))?.n ?? 0);
+  // A crashed sender can leave rows claimed as Sending. Put them back so they are not lost, and so a second
+  // runner cannot pick a message the first is still delivering.
+  await q("UPDATE campaign_messages SET status = 'Queued', claimed_at = NULL WHERE campaign_id = $1 AND status = 'Sending' AND claimed_at < now() - interval '15 minutes'", [id]);
+  const remainingNow = async () => Number((await one<{ n: number }>("SELECT count(*)::int AS n FROM campaign_messages WHERE campaign_id = $1 AND status IN ('Queued', 'Sending')", [id]))?.n ?? 0);
   const hour = istHour();
   if (hour < c.window_start || hour >= c.window_end) {
     return { sent: 0, failed: 0, skipped: 0, remaining: await remainingNow(), paused: `Outside the sending window (${c.window_start}:00 to ${c.window_end}:00 IST). It resumes automatically.` };
@@ -188,7 +193,15 @@ export async function runCampaign(id: number, userId: number | null, batch = 40)
   const allowance = Math.max(0, Math.min(batch, c.daily_cap - sentToday));
   if (allowance === 0) return { sent: 0, failed: 0, skipped: 0, remaining: await remainingNow(), paused: `Daily cap of ${c.daily_cap} reached. It resumes tomorrow.` };
 
-  const queued = await q<MessageRow>(`SELECT * FROM campaign_messages WHERE campaign_id = $1 AND status = 'Queued' ORDER BY id LIMIT ${allowance}`, [id]);
+  // Claim the batch first so the campaigns page, the cron route and "Send next batch" cannot send the same WhatsApp twice.
+  const queued = await q<MessageRow>(
+    `UPDATE campaign_messages SET status = 'Sending', claimed_at = now()
+     WHERE id IN (
+       SELECT id FROM campaign_messages WHERE campaign_id = $1 AND status = 'Queued' ORDER BY id LIMIT ${allowance} FOR UPDATE SKIP LOCKED
+     )
+     RETURNING *`,
+    [id],
+  );
   const followups = new Map((await q<{ id: number; message: string; message_type: string; template_name: string | null; template_language: string }>("SELECT id, message, message_type, template_name, template_language FROM campaign_followups WHERE campaign_id = $1", [id])).map((f) => [f.id, f]));
   const order = placeholderOrder(c.message);
   const media = mediaOf(c);
@@ -237,9 +250,15 @@ export async function runCampaign(id: number, userId: number | null, batch = 40)
   return { sent, failed, skipped, remaining };
 }
 
-/** Sends every campaign whose scheduled time has passed. Called from the campaigns page and from /api/campaigns/run. */
-export async function runDueCampaigns(userId: number | null): Promise<number> {
-  const due = await q<{ id: number }>("SELECT id FROM campaigns WHERE (status = 'Scheduled' AND scheduled_at <= now()) OR status = 'Sending' ORDER BY scheduled_at NULLS FIRST, id");
-  for (const d of due) await runCampaign(d.id, userId);
-  return due.length;
+const campaignRun = globalThis as unknown as { __mnCampaignRun?: Promise<unknown> };
+
+/** Sends every campaign whose scheduled time has passed. Called from the campaigns page, cron, and send actions. */
+export function runDueCampaigns(userId: number | null): Promise<number> {
+  const run = (campaignRun.__mnCampaignRun ?? Promise.resolve()).catch(() => undefined).then(async () => {
+    const due = await q<{ id: number }>("SELECT id FROM campaigns WHERE (status = 'Scheduled' AND scheduled_at <= now()) OR status = 'Sending' ORDER BY scheduled_at NULLS FIRST, id");
+    for (const d of due) await runCampaign(d.id, userId);
+    return due.length;
+  });
+  campaignRun.__mnCampaignRun = run;
+  return run;
 }

@@ -9,9 +9,8 @@ export default async function LeadDetailPage({ params }: { params: Promise<{ id:
   await requireUser("admin");
   const id = Number((await params).id);
   if (!Number.isInteger(id)) notFound();
-  const record = await getLead(id);
+  const [record, activities, employees] = await Promise.all([getLead(id), leadActivities(id), listEmployees()]);
   if (!record) notFound();
-  const [activities, employees] = await Promise.all([leadActivities(id), listEmployees()]);
   return (
     <>
       <PageHeader title={record.name} description={`Lead #${record.id}`} />
